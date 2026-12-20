@@ -1,0 +1,1061 @@
+{
+  "version": 4,
+  "verifiedAt": "2026-10-14",
+  "profiles": {
+    "core": [
+      "headroom-lite",
+      "safe-output-hygiene",
+      "humanizer",
+      "stop-the-slop",
+      "ponytail",
+      "chuck-knowledge-graph"
+    ],
+    "recommended": [
+      "playwright-cli",
+      "context7-cli"
+    ],
+    "frontend": [
+      "anthropic-frontend-design",
+      "impeccable",
+      "emil-design-engineering",
+      "taste-frontend",
+      "vercel-web-design-guidelines",
+      "shadcn-ui-skill",
+      "image-to-code",
+      "awesome-design-md",
+      "vercel-react-best-practices",
+      "playwright-cli"
+    ],
+    "knowledge": [
+      "graphify",
+      "obsidian-skills"
+    ],
+    "observability": [
+      "codeburn"
+    ],
+    "experimental": [
+      "headroom-proxy",
+      "omniroute",
+      "claude-mem"
+    ],
+    "utilities": [
+      "remove-ai-marks"
+    ],
+    "docs": [
+      "context7-cli"
+    ],
+    "security": [
+      "gitleaks",
+      "trivy"
+    ],
+    "security-deep": [
+      "gitleaks",
+      "trivy",
+      "semgrep-ce"
+    ],
+    "mcp-optional": [
+      "github-mcp",
+      "docker-mcp-toolkit",
+      "sentry-mcp",
+      "chuck-mcp",
+      "context7-mcp",
+      "playwright-mcp",
+      "microsoft-learn-mcp",
+      "database-readonly-mcp",
+      "knip-mcp"
+    ],
+    "review": [
+      "codex-cli"
+    ],
+    "research": [
+      "agent-reach"
+    ],
+    "setup": [
+      "claude-code-setup"
+    ],
+    "reverse-engineering": [
+      "rea-reverse-engineer-anything"
+    ],
+    "simplification": [
+      "ruff",
+      "vulture",
+      "radon",
+      "knip",
+      "jscpd",
+      "phpstan",
+      "clippy",
+      "shellcheck",
+      "psscriptanalyzer"
+    ]
+  },
+  "integrations": [
+    {
+      "id": "headroom-lite",
+      "kind": "built-in",
+      "source": ".chuck/tools/headroom.mjs",
+      "license": "project",
+      "risk": "low",
+      "activation": "automatic-large-output",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "1.0.0",
+      "testedRef": "local",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "with-toolkit-release",
+      "autoInstall": true,
+      "notes": "Compressor determinístico local; não usa proxy nem reduz a janela de contexto do provider."
+    },
+    {
+      "id": "safe-output-hygiene",
+      "kind": "built-in",
+      "source": ".chuck/tools/watermark-hygiene.mjs",
+      "license": "project",
+      "risk": "low",
+      "activation": "automatic-safe-text-only",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "1.3.0",
+      "testedRef": "local",
+      "verifiedAt": "2026-08-24",
+      "updatePolicy": "with-toolkit-release",
+      "autoInstall": true,
+      "notes": "Determinístico e sem LLM; apenas caracteres invisíveis conservadores. Exclui metadata/C2PA/marcas visuais."
+    },
+    {
+      "id": "headroom-proxy",
+      "kind": "external-proxy",
+      "source": "https://github.com/roman-ryzenadvanced/headroom-skill",
+      "license": "Apache-2.0",
+      "risk": "high",
+      "activation": "explicit-only",
+      "scope": "user",
+      "testedVersion": "verified-main",
+      "testedRef": "main",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "conflicts": [
+        "Pode alterar routing/contexto e limitar capacidades do plano/subscrição"
+      ],
+      "notes": "Não necessário para o runtime Chuck; manter experimental."
+    },
+    {
+      "id": "humanizer",
+      "kind": "embedded-guidance",
+      "source": "https://github.com/blader/humanizer",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "automatic-prose",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "2.9.1",
+      "testedRef": "v2.9.1",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false
+    },
+    {
+      "id": "stop-the-slop",
+      "kind": "embedded-guidance",
+      "source": "https://github.com/hardikpandya/stop-slop",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "automatic-prose",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "verified-main",
+      "testedRef": "main",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false
+    },
+    {
+      "id": "ponytail",
+      "kind": "embedded-guidance",
+      "source": "https://github.com/DietrichGebert/ponytail",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "automatic-output",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "4.8.4",
+      "testedRef": "bc9ee94",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false
+    },
+    {
+      "id": "chuck-knowledge-graph",
+      "kind": "built-in",
+      "source": ".chuck/knowledge",
+      "license": "project",
+      "risk": "low",
+      "activation": "automatic-durable-knowledge",
+      "scope": "project",
+      "installed": true,
+      "testedVersion": "1.0.0",
+      "testedRef": "local",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "with-toolkit-release",
+      "autoInstall": true
+    },
+    {
+      "id": "graphify",
+      "kind": "external-cli",
+      "source": "https://github.com/Graphify-Labs/graphify",
+      "license": "Apache-2.0",
+      "risk": "medium",
+      "activation": "project-conditional",
+      "scope": "project",
+      "testedVersion": "0.9.26",
+      "testedRef": "66d8110",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Python 3.10+",
+        "uv ou pipx"
+      ],
+      "install": [
+        "uv tool install graphifyy==0.9.26"
+      ],
+      "verify": [
+        "graphify --help",
+        "graphify .",
+        "graphify query \"pergunta concreta\""
+      ],
+      "notes": "Usar graphify-out/ como índice estrutural descartável; o grafo Chuck continua a fonte de conhecimento durável."
+    },
+    {
+      "id": "codeburn",
+      "kind": "external-cli",
+      "source": "https://github.com/getagentseal/codeburn",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "manual-observability",
+      "scope": "user",
+      "testedVersion": ">=0.9.8-verified",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Node.js 22.13+"
+      ],
+      "install": [
+        "npm install -g codeburn@0.9.8"
+      ],
+      "verify": [
+        "codeburn overview --no-color"
+      ],
+      "notes": "Local-first; não usa proxy nem API keys."
+    },
+    {
+      "id": "anthropic-official-skills",
+      "kind": "claude-marketplace",
+      "source": "https://github.com/anthropics/skills",
+      "license": "mixed-see-upstream",
+      "risk": "low",
+      "activation": "manual-by-skill",
+      "scope": "user",
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "marketplace-reviewed",
+      "autoInstall": false,
+      "notes": "Instalar apenas packs necessários; licenças variam por skill. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): /plugin marketplace add anthropics/skills; /plugin install document-skills@anthropic-agent-skills"
+    },
+    {
+      "id": "anthropic-frontend-design",
+      "kind": "claude-plugin-skill",
+      "source": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+      "license": "see-upstream",
+      "risk": "low",
+      "activation": "frontend-conditional",
+      "scope": "user",
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "marketplace-reviewed",
+      "autoInstall": false,
+      "notes": "Direção de criação frontend; wrapper Chuck mantém routing multi-agent."
+    },
+    {
+      "id": "anthropic-code-review",
+      "kind": "claude-plugin",
+      "source": "https://github.com/anthropics/claude-code/tree/main/plugins/code-review",
+      "license": "see-upstream",
+      "risk": "low",
+      "activation": "manual-review",
+      "scope": "user",
+      "testedVersion": "bundled-current",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "with-claude-code",
+      "autoInstall": false,
+      "verify": [
+        "/code-review"
+      ]
+    },
+    {
+      "id": "impeccable",
+      "kind": "agent-skills-pack",
+      "source": "https://github.com/pbakaus/impeccable",
+      "license": "Apache-2.0",
+      "risk": "low",
+      "activation": "frontend-product-or-audit",
+      "scope": "user-or-project",
+      "testedVersion": "4.0.2",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Base recomendada para aplicações, dashboards, polish e auditoria por passes limitados. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): npx skills add https://github.com/pbakaus/impeccable --skill impeccable"
+    },
+    {
+      "id": "emil-design-engineering",
+      "kind": "agent-skills-pack",
+      "source": "https://github.com/emilkowalski/skills",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "frontend-motion-conditional",
+      "scope": "user-or-project",
+      "testedVersion": "verified-main",
+      "testedRef": "e695d13",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Motion e microinterações; não carregar em UI estática trivial."
+    },
+    {
+      "id": "taste-frontend",
+      "kind": "agent-skill",
+      "source": "https://github.com/Leonxlnx/taste-skill",
+      "license": "MIT",
+      "risk": "medium",
+      "activation": "marketing-portfolio-only",
+      "scope": "user-or-project",
+      "testedVersion": "v2-experimental",
+      "testedRef": "main@2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Não usar em dashboards, data tables ou fluxos multi-step. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): npx skills add https://github.com/Leonxlnx/taste-skill --skill design-taste-frontend"
+    },
+    {
+      "id": "vercel-web-design-guidelines",
+      "kind": "agent-skill",
+      "source": "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
+      "license": "MIT",
+      "risk": "medium",
+      "activation": "frontend-review-only",
+      "scope": "user-or-project",
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Wrapper Chuck usa referência revista; não faz fetch remoto automático em cada sessão."
+    },
+    {
+      "id": "shadcn-ui-skill",
+      "kind": "agent-skill",
+      "source": "https://github.com/shadcn-ui/ui/tree/main/skills/shadcn",
+      "license": "MIT",
+      "risk": "medium",
+      "activation": "detect-components-json",
+      "scope": "project",
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "conflicts": [
+        "O upstream usa shadcn@latest e um probe load-time; Chuck exige versão fixada e aprovação",
+        "Monorepos exigem workspace explícito"
+      ],
+      "notes": "Usar wrapper Chuck; comandos read-only antes de mutações."
+    },
+    {
+      "id": "obsidian-skills",
+      "kind": "agent-skills-pack",
+      "source": "https://github.com/kepano/obsidian-skills",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "detect-.obsidian",
+      "scope": "user-or-vault",
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-07-27",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Ativar apenas em vaults ou por pedido explícito. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): /plugin marketplace add kepano/obsidian-skills; /plugin install obsidian@obsidian-skills"
+    },
+    {
+      "id": "omniroute",
+      "kind": "local-gateway",
+      "source": "https://github.com/diegosouzapw/OmniRoute",
+      "license": "MIT",
+      "risk": "high",
+      "activation": "explicit-provider-fallback",
+      "scope": "user",
+      "testedVersion": "3.8.49",
+      "testedRef": "release/v3.8.49",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "install": [
+        "npm install -g omniroute@3.8.49"
+      ],
+      "verify": [
+        "omniroute --help"
+      ],
+      "conflicts": [
+        "Altera endpoint, autenticação e routing",
+        "Não transfere automaticamente estado entre CLIs/agentes"
+      ],
+      "notes": "Fallback de providers/modelos; continuidade cross-agent depende de HANDOFF e grafo Chuck."
+    },
+    {
+      "id": "claude-mem",
+      "kind": "claude-plugin-service",
+      "source": "https://github.com/thedotmack/claude-mem",
+      "license": "Apache-2.0",
+      "risk": "high",
+      "activation": "explicit-persistent-memory",
+      "scope": "user",
+      "testedVersion": "13.0.0",
+      "testedRef": "v13.0.0",
+      "verifiedAt": "2026-07-27",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "install": [
+        "npx claude-mem@13.0.0 install"
+      ],
+      "conflicts": [
+        "Memória nativa Claude",
+        "Grafo Chuck",
+        "Captura de conteúdo sensível"
+      ],
+      "notes": "Experimental; backup, exclusões de dados e teste isolado obrigatórios."
+    },
+    {
+      "id": "image-to-code",
+      "kind": "agent-skill",
+      "source": "https://github.com/Leonxlnx/taste-skill/tree/main/skills/image-to-code-skill",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "frontend-reference-conditional",
+      "scope": "user-or-project",
+      "installed": true,
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Wrapper Chuck preserva pipeline imagem → análise → código e validação separada."
+    },
+    {
+      "id": "awesome-design-md",
+      "kind": "reference-library",
+      "source": "https://github.com/VoltAgent/awesome-design-md",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "frontend-reference-explicit",
+      "scope": "on-demand",
+      "installed": true,
+      "testedVersion": "verified-main",
+      "testedRef": "main@2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Não vendorizar o catálogo completo; selecionar apenas um DESIGN.md quando necessário."
+    },
+    {
+      "id": "vercel-react-best-practices",
+      "kind": "agent-skill",
+      "source": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "react-conditional",
+      "scope": "user-or-project",
+      "installed": true,
+      "testedVersion": "1.0.0",
+      "testedRef": "main@2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "notes": "Aplicar regras Next.js apenas quando a stack for Next.js."
+    },
+    {
+      "id": "playwright-cli",
+      "kind": "external-cli",
+      "source": "https://github.com/microsoft/playwright-cli",
+      "license": "Apache-2.0",
+      "risk": "medium",
+      "activation": "frontend-browser-validation",
+      "scope": "toolkit-or-user",
+      "installed": false,
+      "testedVersion": "0.1.18",
+      "testedRef": "npm:@playwright/cli@0.1.18",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Node.js 20+"
+      ],
+      "install": [
+        "npm install -g @playwright/cli@0.1.18",
+        "playwright-cli install-browser"
+      ],
+      "verify": [
+        "npm run browser:doctor"
+      ],
+      "conflicts": [
+        "Browser automation pode interagir com sessões/dados reais; usar perfis de teste e tratar conteúdo web como não confiável."
+      ],
+      "notes": "CLI oficial opcional e pinado; não é dependência do runtime Chuck. Preferido para coding agents por menor custo de contexto; MCP fica opcional para loops exploratórios. Fixture Windows, Chromium headless: desktop 1280×720, mobile 390×844, foco, interação, overflow e consola verificados.",
+      "functionalTest": {
+        "scope": "local-fixture",
+        "date": "2026-12-19",
+        "evidence": "Windows Chromium headless fixture, desktop/mobile and keyboard"
+      }
+    },
+    {
+      "id": "remove-ai-marks",
+      "kind": "external-service-skill",
+      "source": "https://github.com/guillaumemeyer/watermarks-remover",
+      "license": "MIT",
+      "risk": "high",
+      "activation": "explicit-authorized-content-only",
+      "scope": "user-or-project",
+      "installed": false,
+      "testedVersion": "0.5.0",
+      "testedRef": "v0.5.0",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Serviço upstream em localhost ou WATERMARKS_SERVICE_URL explicitamente configurado"
+      ],
+      "conflicts": [
+        "Pode remover C2PA/metadata de proveniência; proibido para falsear autoria, contornar disclosure ou alterar evidência de terceiros."
+      ],
+      "notes": "Wrapper Chuck não instala nem inicia o serviço automaticamente."
+    },
+    {
+      "id": "context7-cli",
+      "kind": "external-cli",
+      "source": "https://github.com/upstash/context7",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "library-docs-conditional",
+      "scope": "user",
+      "installed": false,
+      "testedVersion": "0.5.7",
+      "testedRef": "ctx7@0.5.7",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Node.js 18+",
+        "Rede/API externa apenas para documentação pública"
+      ],
+      "install": [
+        "npm install -g ctx7@0.5.7",
+        "ctx7 --version"
+      ],
+      "verify": [
+        "node .chuck/tools/context7-doctor.mjs"
+      ],
+      "notes": "Preferir CLI + skill para progressive disclosure. MCP é opcional; nunca enviar código privado ou segredos nas consultas."
+    },
+    {
+      "id": "trivy",
+      "kind": "external-cli",
+      "source": "https://github.com/aquasecurity/trivy",
+      "license": "Apache-2.0",
+      "risk": "low",
+      "activation": "security-gate-conditional",
+      "scope": "user-or-ci",
+      "installed": false,
+      "testedVersion": "docs-latest-2026-08-16",
+      "testedRef": "main",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "package-manager-reviewed",
+      "autoInstall": false,
+      "verify": [
+        "trivy --version",
+        "node .chuck/tools/security-gate.mjs --project . --mode quick"
+      ],
+      "notes": "Filesystem scanner para vuln, misconfig, secrets e licenças. O gate Chuck usa HIGH/CRITICAL e não instala a ferramenta."
+    },
+    {
+      "id": "gitleaks",
+      "kind": "external-cli",
+      "source": "https://github.com/gitleaks/gitleaks",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "security-gate-conditional",
+      "scope": "user-or-ci",
+      "installed": false,
+      "testedVersion": "v8-interface-2026-08-16",
+      "testedRef": "master",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "package-manager-reviewed",
+      "autoInstall": false,
+      "verify": [
+        "gitleaks version",
+        "node .chuck/tools/security-gate.mjs --project . --mode quick"
+      ],
+      "notes": "Deteção determinística de passwords, API keys e tokens em Git/ficheiros."
+    },
+    {
+      "id": "semgrep-ce",
+      "kind": "external-cli",
+      "source": "https://github.com/semgrep/semgrep",
+      "license": "LGPL-2.1-only",
+      "risk": "medium",
+      "activation": "deep-security-review-only",
+      "scope": "user-or-ci",
+      "installed": false,
+      "testedVersion": "cli-current-2026-08-16",
+      "testedRef": "develop",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "package-manager-reviewed",
+      "autoInstall": false,
+      "prerequisites": [
+        "Python/uv/pipx conforme plataforma",
+        "Regras/configuração revistas antes de bloquear release"
+      ],
+      "verify": [
+        "semgrep --version",
+        "node .chuck/tools/security-gate.mjs --project . --mode deep"
+      ],
+      "notes": "SAST on-demand. `semgrep scan --config auto --error` pode necessitar rede para regras; não corre no fecho normal."
+    },
+    {
+      "id": "github-mcp",
+      "kind": "external-mcp",
+      "source": "https://github.com/github/github-mcp-server",
+      "license": "MIT",
+      "risk": "medium",
+      "activation": "github-context-on-demand",
+      "scope": "user",
+      "installed": false,
+      "testedVersion": "official-current-2026-08-16",
+      "testedRef": "main",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "official-client-reviewed",
+      "autoInstall": false,
+      "prerequisites": [
+        "Credencial GitHub fora do repositório",
+        "Read-only e toolsets mínimos por defeito"
+      ],
+      "notes": "Servidor MCP oficial. Chuck recomenda read-only por defeito e escrita apenas por pedido explícito."
+    },
+    {
+      "id": "docker-mcp-toolkit",
+      "kind": "mcp-gateway",
+      "source": "https://docs.docker.com/ai/mcp-catalog-and-toolkit/",
+      "license": "vendor-product",
+      "risk": "medium",
+      "activation": "multi-mcp-user-optional",
+      "scope": "user",
+      "installed": false,
+      "testedVersion": "Docker-Desktop-4.62+-docs",
+      "testedRef": "docs-current-2026-08-16",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "vendor-reviewed",
+      "autoInstall": false,
+      "prerequisites": [
+        "Docker Desktop com MCP Toolkit disponível"
+      ],
+      "notes": "Gestão/isolamento de MCPs em perfis. Não é requisito Chuck nem deve expor filesystem/sockets sem necessidade."
+    },
+    {
+      "id": "sentry-mcp",
+      "kind": "external-mcp",
+      "source": "https://docs.sentry.io/product/sentry-mcp/",
+      "license": "vendor-service",
+      "risk": "medium",
+      "activation": "existing-sentry-project-only",
+      "scope": "user",
+      "installed": false,
+      "testedVersion": "official-current-2026-08-16",
+      "testedRef": "docs-current",
+      "verifiedAt": "2026-08-16",
+      "updatePolicy": "vendor-reviewed",
+      "autoInstall": false,
+      "prerequisites": [
+        "Projeto já usa Sentry",
+        "Permissões mínimas e contexto da organização/projeto"
+      ],
+      "notes": "Apenas para incidentes/performance quando Sentry já é fonte real. Não adicionar Sentry por causa do Toolkit."
+    },
+    {
+      "id": "codex-cli",
+      "kind": "external-cli",
+      "source": "https://github.com/openai/codex",
+      "license": "Apache-2.0",
+      "risk": "medium",
+      "activation": "explicit-review-only",
+      "scope": "user",
+      "testedVersion": "unverified",
+      "testedRef": "latest-installed",
+      "verifiedAt": "2026-10-12",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Git working tree",
+        "Codex CLI disponível e autenticado",
+        "Consentimento para transmitir código a fornecedor externo"
+      ],
+      "verify": [
+        "node .chuck/tools/chuck-toolkit.mjs review doctor --project .",
+        "node .chuck/tools/chuck-toolkit.mjs review plan --project ."
+      ],
+      "notes": "E2E com serviço Codex pendente; CLI executado com --sandbox read-only e --output-schema. Modelo não fixado; versão local deve ser validada pelo doctor."
+    },
+    {
+      "id": "agent-reach",
+      "kind": "external-cli",
+      "source": "https://github.com/Panniantong/agent-reach",
+      "license": "MIT",
+      "risk": "medium",
+      "activation": "research-on-demand",
+      "scope": "user",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "upstream-main-unpinned",
+      "verifiedAt": "2026-10-13",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Python + pipx ou ambiente virtual isolado",
+        "Rever o código e as dependências antes de instalar",
+        "Autorização específica para instalar software e usar contas/cookies"
+      ],
+      "verify": [
+        "agent-reach doctor",
+        "agent-reach check-update"
+      ],
+      "conflicts": [
+        "Sobreposição de pesquisa com Context7, GitHub CLI/MCP e pesquisa Web; preferir a fonte primária e apenas um fornecedor por consulta",
+        "Alguns canais podem depender de cookies, proxies ou ferramentas adicionais; não configurar implicitamente"
+      ],
+      "notes": "CLI instalador/doctor de ferramentas upstream, não MCP universal. Nunca executar install sem aprovação; modo seguro recomendado. Consultar .chuck/integrations/recipes/agent-reach.md antes de ativar. Não transmitir credenciais ou dados privados. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): pipx install https://github.com/Panniantong/agent-reach/archive/main.zip; agent-reach install --env=auto --safe"
+    },
+    {
+      "id": "claude-code-setup",
+      "kind": "claude-plugin",
+      "source": "https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-code-setup",
+      "license": "see-upstream",
+      "risk": "low",
+      "activation": "setup-audit-on-demand",
+      "scope": "user",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "claude-plugins-official/main-unpinned",
+      "verifiedAt": "2026-10-13",
+      "updatePolicy": "marketplace-reviewed",
+      "autoInstall": false,
+      "prerequisites": [
+        "Claude Code atualizado com marketplace claude-plugins-official acessível",
+        "Confirmar a lista de plugins existentes antes de instalar"
+      ],
+      "verify": [
+        "/plugin list",
+        "Pedir no Claude Code: recommend automations for this project"
+      ],
+      "conflicts": [
+        "Recomendações podem repetir hooks, skills e MCP já incluídos no Chuck; analisar o diff e aprovar alterações manualmente"
+      ],
+      "notes": "Plugin oficial de recomendações, somente leitura. Usar na adoção e auditorias periódicas, nunca em cada /chuck. Não substituir o router ou instalar sugestões automaticamente. Consultar .chuck/integrations/recipes/claude-code-setup.md. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): /plugin install claude-code-setup@claude-plugins-official"
+    },
+    {
+      "id": "rea-reverse-engineer-anything",
+      "kind": "external-cli-mcp-skill",
+      "source": "https://github.com/morluto/rea",
+      "license": "MIT (ferramentas externas sujeitas a licenças próprias)",
+      "risk": "medium",
+      "activation": "reference-behavior-investigation-on-demand",
+      "scope": "user",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "upstream-reviewed-2026-10-14-unpinned",
+      "verifiedAt": "2026-10-14",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Node.js, npm e requisitos da plataforma/engine (ver documentação oficial REA)",
+        "Identificar aplicação/site ou artefacto de referência, âmbito legal e autorização para analisar",
+        "Rever alterações propostas pelo setup, os acessos do MCP e a licença de qualquer engine"
+      ],
+      "verify": [
+        "rea doctor",
+        "rea capabilities"
+      ],
+      "conflicts": [
+        "Para screenshot ou layout estático, preferir image-to-code + Playwright; não executar análise reversa",
+        "Para sites, preferir inspeção passiva/browser existente quando satisfaz os critérios; não duplicar capturas REA/Playwright",
+        "REA instala/atualiza MCP e skill do agente; não copiar a skill upstream para o Toolkit nem criar hooks permanentes"
+      ],
+      "notes": "Invocar apenas para entender comportamento de referência identificada (site/app/artefacto), não por qualquer pedido de construir app. Seleção local: chuck-toolkit.mjs rea route --request \"...\" [--reference \"...\"]. Resultado com evidências e limitações; não recuperar código-fonte original por inferência. Nunca instalar/executar o setup automaticamente nem contornar auth/paywalls/DRM. Consultar .chuck/integrations/recipes/rea-reverse-engineer-anything.md. Referência documental upstream (não pronta para execução sem fixar versão/commit e inspecionar conteúdo): npx rea-agents setup"
+    },
+    {
+      "id": "ruff",
+      "kind": "cli",
+      "source": "https://pypi.org/project/ruff/0.11.13/",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "0.11.13",
+      "testedRef": "ruff==0.11.13",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática. Fixture Windows: findings reais confirmados.",
+      "command": "ruff",
+      "candidateVersion": "0.11.13",
+      "functionalTest": {
+        "scope": "local-fixture",
+        "date": "2026-12-19",
+        "evidence": "Windows fixture: unused import F401"
+      }
+    },
+    {
+      "id": "vulture",
+      "kind": "cli",
+      "source": "https://pypi.org/project/vulture/2.14/",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "2.14",
+      "testedRef": "vulture==2.14",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática. Fixture Windows: findings reais confirmados.",
+      "command": "vulture",
+      "candidateVersion": "2.14",
+      "functionalTest": {
+        "scope": "local-fixture",
+        "date": "2026-12-19",
+        "evidence": "Windows fixture: unused import and unreachable code"
+      }
+    },
+    {
+      "id": "radon",
+      "kind": "cli",
+      "source": "https://pypi.org/project/radon/6.0.1/",
+      "license": "MIT",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "radon==6.0.1",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática.",
+      "command": "radon",
+      "candidateVersion": "6.0.1"
+    },
+    {
+      "id": "knip",
+      "kind": "cli",
+      "source": "https://github.com/webpro-nl/knip",
+      "license": "ISC",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "5.61.3",
+      "testedRef": "npm:knip@5.61.3",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática. Validado em fixture Windows com TypeScript 5.8.3; versões peer incompatíveis produzem erro.",
+      "command": "knip",
+      "candidateVersion": "5.61.3",
+      "functionalTest": {
+        "scope": "local-fixture",
+        "date": "2026-12-19",
+        "evidence": "Windows TypeScript 5.8.3 fixture: unused export"
+      }
+    },
+    {
+      "id": "jscpd",
+      "kind": "cli",
+      "source": "https://github.com/kucherenko/jscpd",
+      "license": "MIT/verify-before-install",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "project-lock-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática.",
+      "command": "jscpd"
+    },
+    {
+      "id": "phpstan",
+      "kind": "cli",
+      "source": "https://phpstan.org/",
+      "license": "MIT/verify-before-install",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "project-lock-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática.",
+      "command": "phpstan"
+    },
+    {
+      "id": "clippy",
+      "kind": "cli",
+      "source": "https://doc.rust-lang.org/clippy/",
+      "license": "MIT/Apache-2.0",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "rust-toolchain-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática.",
+      "command": "cargo-clippy"
+    },
+    {
+      "id": "shellcheck",
+      "kind": "cli",
+      "source": "https://www.shellcheck.net/",
+      "license": "GPL-3.0/verify-before-install",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "project-lock-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática.",
+      "command": "shellcheck"
+    },
+    {
+      "id": "psscriptanalyzer",
+      "kind": "cli",
+      "source": "https://github.com/PowerShell/PSScriptAnalyzer",
+      "license": "MIT/verify-before-install",
+      "risk": "low",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "project-lock-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "Usar apenas na linguagem aplicável; análise sem correção automática."
+    },
+    {
+      "id": "chuck-mcp",
+      "kind": "mcp",
+      "source": "https://github.com/emanuwells/Chuck",
+      "license": "project",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "Chuck-version-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta. Smoke local stdio: initialize e tools/list (9 ferramentas); autenticação remota por verificar.",
+      "functionalTest": {
+        "scope": "local-fixture",
+        "date": "2026-12-19",
+        "evidence": "local stdio fixture: initialize and tools/list; remote authentication unverified"
+      }
+    },
+    {
+      "id": "context7-mcp",
+      "kind": "mcp",
+      "source": "https://github.com/upstash/context7",
+      "license": "MIT/verify-before-install",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "pinned-release-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta."
+    },
+    {
+      "id": "playwright-mcp",
+      "kind": "mcp",
+      "source": "https://github.com/microsoft/playwright-mcp",
+      "license": "Apache-2.0/verify-before-install",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "pinned-release-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta."
+    },
+    {
+      "id": "microsoft-learn-mcp",
+      "kind": "mcp",
+      "source": "https://learn.microsoft.com/en-us/training/support/mcp",
+      "license": "vendor-service",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "official-endpoint",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta."
+    },
+    {
+      "id": "database-readonly-mcp",
+      "kind": "mcp",
+      "source": "https://modelcontextprotocol.io/",
+      "license": "verify-before-install",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "engine-specific-selection-required",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta."
+    },
+    {
+      "id": "knip-mcp",
+      "kind": "mcp",
+      "source": "https://knip.dev/",
+      "license": "verify-before-install",
+      "risk": "medium",
+      "activation": "on-demand",
+      "scope": "project",
+      "testedVersion": "not-tested-locally",
+      "testedRef": "evaluate-only",
+      "verifiedAt": "2026-12-19",
+      "updatePolicy": "Verificar versão, licença, requisitos e lock antes de instalar.",
+      "autoInstall": false,
+      "notes": "CLI local preferida; ativar apenas perante necessidade concreta."
+    }
+  ]
+}

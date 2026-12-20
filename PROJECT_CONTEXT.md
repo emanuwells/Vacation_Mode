@@ -10,7 +10,7 @@ Contexto técnico vivo do projeto.
 | Descrição | Gestão de férias em Google Sheets com sincronização para Google Calendar |
 | Versão atual | 1.5.3 |
 | Estado | manutenção |
-| Sistema IA | WELLS Agent Runtime 0.5.0 (`.agents/`) |
+| Sistema IA | Chuck Agent Runtime 0.5.0 (`.chuck/`) |
 
 ## Domínio
 
@@ -41,9 +41,9 @@ Contexto técnico vivo do projeto.
 | `CONTRIBUTING.md` | Fluxo de contribuição |
 | `SECURITY.md` | Política de segurança na raiz |
 | `.github/SECURITY.md` | Política de segurança no GitHub |
-| `.agents/AGENTS.md` | Contrato operacional para IAs (entrada única) |
-| `.agents/state/` | TODO, HANDOFF, LESSONS, DECISIONS, EVIDENCE |
-| `.agents/policies/` | Políticas normativas (incl. changelog) |
+| `.chuck/AGENTS.md` | Contrato operacional para IAs (entrada única) |
+| `.chuck/state/` | TODO, HANDOFF, LESSONS, DECISIONS, EVIDENCE |
+| `.chuck/policies/` | Políticas normativas (incl. changelog) |
 | `docs/ROOT_STRUCTURE.md` | Estrutura da raiz do projeto |
 | `scripts/` | Utilitários Git locais |
 
@@ -73,7 +73,7 @@ node tests/calendar.test.js
 Validação do runtime WELLS:
 
 ```bash
-node .agents/tools/validate-project.mjs
+node .chuck/tools/validate-project.mjs
 ```
 
 ## Política de segredos
@@ -85,7 +85,7 @@ Não versionar credenciais, `.clasp.json` nem `appsscript.json`.
 - Documentação alinhada com `src/Vacation_Mode.js`.
 - `CHANGELOG.md` e `VERSION` atualizados em alterações versionáveis.
 - Português europeu com acentuação correta.
-- Entrada de agentes apenas via `.agents/AGENTS.md`.
+- Entrada de agentes apenas via `.chuck/AGENTS.md`.
 
 ## Decisões técnicas
 
@@ -94,7 +94,7 @@ Não versionar credenciais, `.clasp.json` nem `appsscript.json`.
 - `onChange` usa handler dedicado `onAlteracaoPlanilha` para evitar loops quando o script atualiza contadores.
 - `PropertiesService` suprime reentrância durante escrita do script.
 - Deteção de folhas alargada para nomes como `Calendário de férias`.
-- Sistema de agentes migrado para WELLS 0.5.0 em `.agents/`.
+- Sistema de agentes migrado para Chuck 0.5.0 em `.chuck/`.
 - Sincronização do Calendar por diferença (`sincronizarBlocosComDiferenca`), em vez de apagar e recriar o ano inteiro a cada execução: reduz drasticamente as chamadas à Calendar API e foi a causa raiz de a sincronização automática parecer parar de funcionar ao esgotar a quota diária. Padrão portado do projeto irmão `Luna_Sheet`.
 - Debounce da sincronização com o Calendar ao pintar (`agendarSincronizacaoCalendar` + `agendarTriggerUnico`, com `LockService`): contadores continuam imediatos; o Calendar agrega várias pinturas seguidas num único ciclo, adiado por `CONFIG.SYNC.EDIT_SYNC_DELAY_MS`.
 - Trigger periódico incondicional passou de 5 em 5 minutos para diário: a frescura normal vem do debounce ao pintar; o trigger diário é só rede de segurança. O polling de 5 em 5 minutos era o maior consumidor de quota quando nada mudava.

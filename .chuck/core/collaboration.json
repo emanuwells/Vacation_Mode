@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "default": "direct",
+  "roles": {
+    "planner": "codex",
+    "implementer": "claude",
+    "verifier": "codex"
+  },
+  "limits": {
+    "maxRounds": 3,
+    "maxRoundsCeiling": 3,
+    "maxExternalCalls": 7,
+    "maxPacketBytes": 65536,
+    "promptWords": 150,
+    "maxFindingsPerRound": 50
+  },
+  "profiles": {
+    "direct": {
+      "steps": [
+        "implement"
+      ],
+      "packet": false,
+      "summary": "Um Ãºnico agente implementa e testa. Sem pacote nem chamadas externas."
+    },
+    "collaborative": {
+      "steps": [
+        "plan",
+        "implement",
+        "verify"
+      ],
+      "packet": true,
+      "verifierMustDiffer": true,
+      "blockingSeverities": [
+        "critical",
+        "high"
+      ],
+      "requiredSuites": [],
+      "summary": "Planeia, implementa e verifica; os findings bloqueantes voltam ao implementador."
+    },
+    "critical": {
+      "steps": [
+        "plan",
+        "implement",
+        "verify"
+      ],
+      "packet": true,
+      "verifierMustDiffer": true,
+      "blockingSeverities": [
+        "critical",
+        "high",
+        "medium"
+      ],
+      "requiredSuites": [
+        "security-gate"
+      ],
+      "requiredFields": [
+        "contract",
+        "risk"
+      ],
+      "humanApproval": "operator-terminal",
+      "summary": "Controlos críticos locais; colaboração apenas com --collaborate explícito."
+    }
+  }
+}

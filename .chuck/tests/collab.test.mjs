@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../..', import.meta.url));
+process.env.CHUCK_CODEX_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
+process.env.CHUCK_CLAUDE_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
+const tool = path.join(root, '.chuck', 'tools', 'chuck-toolkit.mjs');
+
+function git(project, ...args) {
+  const result = spawnSync('git', args, { cwd: project, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+function makeProject(t) {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-collab-test-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.cpSync(path.join(root, '.chuck'), path.join(project, '.chuck'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'app.txt'), 'v0\n');
+  fs.writeFileSync(path.join(project, '.gitignore'), '');
+  git(project, 'init', '-q');
+  git(project, 'config', 'user.email', 'teste@example.invalid');
+  git(project, 'config', 'user.name', 'Teste');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-q', '-m', 'base');
+  return project;
+}
+
+function collab(project, args, env = {}) {
+  const result = spawnSync(process.execPath, [tool, 'collab', '--project', project, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+  let json = null;
+  try { json = JSON.parse(result.stdout); } catch { /* erro sem JSON */ }
+  return { status: result.status, json, stderr: result.stderr, stdout: result.stdout };
+}
+
+const edit = (project, text) => fs.writeFileSync(path.join(project, 'app.txt'), text);
+const findings = (project, list, name = 'findings.json') => {
+  const file = path.join(project, '..', `${path.basename(project)}-${name}`);
+  fs.writeFileSync(file, JSON.stringify({ summary: 'revisão', findings: list }));
+  return file;
+};
+const bug = (message, severity = 'high') => ({ severity, file: 'app.txt', line: 1, message, recommendation: 'corrigir' });
+
+test('direct não cria pacote nem consome chamadas externas', t => {
+  const project = makeProject(t);
+  const started = collab(project, ['start', '--id', 'D1', '--objective', 'x']);
+  assert.equal(started.status, 0, started.stderr);
+  assert.equal(started.json.profile, 'direct');
+  assert.equal(started.json.packet, false);
+  assert.equal(fs.existsSync(path.join(project, '.chuck', 'state', 'collab', 'D1.json')), false);
+});
+
+test('collaborative: plano, implementação, findings, retrabalho e fecho', t => {
+  const project = makeProject(t);
+  let r = collab(project, ['start', '--id', 'C1', '--objective', 'Corrigir o ficheiro', '--profile', 'collaborative']);
+  assert.equal(r.json.state, 'planning');
+  assert.equal(r.json.next.agent, 'codex');
+  assert.ok(r.json.next.prompt.split(/\s+/).length <= 150);
+  r = collab(project, ['record', '--id', 'C1', '--step', 'plan', '--plan', 'Mudar v0 para v1', '--criteria', 'v1 presente']);
+  assert.equal(r.json.state, 'implementing');
+  assert.equal(r.json.next.agent, 'claude');
+  assert.equal(collab(project, ['record', '--id', 'C1', '--step', 'verify', '--file', 'x']).status, 1);
+  edit(project, 'v1\n');
+  r = collab(project, ['record', '--id', 'C1', '--step', 'implement']);
+  assert.equal(r.json.state, 'verifying');
+  r = collab(project, ['record', '--id', 'C1', '--step', 'verify', '--file', findings(project, [bug('Falta validar a entrada 10')])]);
+  assert.equal(r.json.state, 'reworking');
+  assert.equal(r.json.round, 1);
+  assert.ok(r.json.next.prompt.split(/\s+/).length <= 150);
+  edit(project, 'v2\n');
+  assert.equal(collab(project, ['record', '--id', 'C1', '--step', 'implement']).json.state, 'verifying');
+  r = collab(project, ['record', '--id', 'C1', '--step', 'verify', '--file', findings(project, [bug('Outro defeito')], 'b.json'), '--external']);
+  assert.equal(r.json.state, 'reworking');
+  edit(project, 'v3\n');
+  collab(project, ['record', '--id', 'C1', '--step', 'implement']);
+  r = collab(project, ['record', '--id', 'C1', '--step', 'verify', '--file', findings(project, [bug('Terceiro defeito')], 'third.json')]);
+  assert.equal(r.json.state, 'escalated', 'duas correções, três verificações');
+  assert.equal(r.status, 3);
+});
+
+test('um finding bloqueante repetido escala sem nova ronda e a árvore igual não se verifica duas vezes', t => {
+  const project = makeProject(t);
+  collab(project, ['profile', '--set', 'collaborative']);
+  collab(project, ['start', '--id', 'R1', '--objective', 'x']);
+  collab(project, ['record', '--id', 'R1', '--step', 'plan', '--plan', 'p']);
+  edit(project, 'a\n');
+  collab(project, ['record', '--id', 'R1', '--step', 'implement']);
+  let r = collab(project, ['record', '--id', 'R1', '--step', 'verify', '--file', findings(project, [bug('Falta validar a entrada 10')])]);
+  assert.equal(r.json.state, 'reworking');
+  assert.match(collab(project, ['record', '--id', 'R1', '--step', 'implement']).stderr, /não mudou/);
+  edit(project, 'b\n');
+  collab(project, ['record', '--id', 'R1', '--step', 'implement']);
+  const config = path.join(project, '.chuck', 'state', 'collab', 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ default: 'collaborative', maxRounds: 3 }));
+  r = collab(project, ['record', '--id', 'R1', '--step', 'verify', '--file', findings(project, [bug('falta validar a entrada 99')], 'c.json')]);
+  assert.equal(r.json.state, 'escalated');
+  assert.match(r.json.reason, /repetido/);
+  assert.match(collab(project, ['record', '--id', 'R1', '--step', 'verify', '--file', 'x']).stderr, /não aguarda verificação/);
+});
+
+test('findings baixos não bloqueiam e fecham o pedido', t => {
+  const project = makeProject(t);
+  collab(project, ['start', '--id', 'L1', '--objective', 'x', '--profile', 'collaborative']);
+  collab(project, ['record', '--id', 'L1', '--step', 'plan', '--plan', 'p']);
+  edit(project, 'ok\n');
+  collab(project, ['record', '--id', 'L1', '--step', 'implement']);
+  const r = collab(project, ['record', '--id', 'L1', '--step', 'verify', '--file', findings(project, [bug('Nome pouco claro', 'low')])]);
+  assert.equal(r.json.state, 'done');
+});
+
+test('o verificador não pode ser o implementador', t => {
+  const project = makeProject(t);
+  collab(project, ['start', '--id', 'V1', '--objective', 'x', '--profile', 'collaborative']);
+  collab(project, ['record', '--id', 'V1', '--step', 'plan', '--plan', 'p']);
+  edit(project, 'ok\n');
+  collab(project, ['record', '--id', 'V1', '--step', 'implement', '--agent', 'codex']);
+  const r = collab(project, ['record', '--id', 'V1', '--step', 'verify', '--agent', 'codex', '--file', findings(project, [])]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /não pode ser o implementador/);
+});
+
+test('critical exige contrato, risco e testes aprovados no mesmo digest', t => {
+  const project = makeProject(t);
+  assert.match(collab(project, ['start', '--id', 'K1', '--objective', 'x', '--profile', 'critical', '--collaborate']).stderr, /exige --contract/);
+  assert.match(collab(project, ['start', '--id', 'K1', '--objective', 'x', '--profile', 'critical', '--collaborate', '--contract', 'CHUCK-1']).stderr, /exige --risk/);
+  collab(project, ['start', '--id', 'K1', '--objective', 'x', '--profile', 'critical', '--collaborate', '--contract', 'CHUCK-1', '--risk', 'high']);
+  collab(project, ['record', '--id', 'K1', '--step', 'plan', '--plan', 'p']);
+  edit(project, 'prod\n');
+  collab(project, ['record', '--id', 'K1', '--step', 'implement']);
+  const file = findings(project, [bug('Detalhe médio relevante', 'medium')]);
+  assert.match(collab(project, ['record', '--id', 'K1', '--step', 'verify', '--file', file]).stderr, /security-gate/);
+  assert.equal(collab(project, ['record', '--id', 'K1', '--step', 'test', '--suite', 'security-gate', '--result', 'pass']).status, 0);
+  const r = collab(project, ['record', '--id', 'K1', '--step', 'verify', '--file', file]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.state, 'reworking', 'em critical, medium também bloqueia');
+  edit(project, 'prod2\n');
+  assert.match(collab(project, ['record', '--id', 'K1', '--step', 'implement']).stdout, /verifying/);
+  assert.match(collab(project, ['record', '--id', 'K1', '--step', 'verify', '--file', file]).stderr, /Faltam testes aprovados neste digest/);
+});
+
+test('o pacote não conta como alteração da árvore', t => {
+  const project = makeProject(t);
+  const a = collab(project, ['start', '--id', 'P1', '--objective', 'x', '--profile', 'collaborative']);
+  assert.equal(a.json.digestChanged, false);
+  collab(project, ['record', '--id', 'P1', '--step', 'plan', '--plan', 'p']);
+  assert.equal(collab(project, ['status', '--id', 'P1']).json.digestChanged, false);
+});
+
+test('run só chama o agente externo com --execute e respeita o limite de chamadas', t => {
+  const project = makeProject(t);
+  const fake = path.join(project, '..', `${path.basename(project)}-codex.mjs`);
+  fs.writeFileSync(fake, `
+import fs from 'node:fs';
+const a = process.argv.slice(2);
+if (a[0] === '--version') { console.log('codex-cli fake 1.0'); process.exit(0); }
+if (a[0] === 'exec' && a.includes('--help')) { console.log('--sandbox --output-schema --ephemeral'); process.exit(0); }
+fs.readFileSync(0, 'utf8');
+const out = a[a.indexOf('--output-last-message') + 1];
+const schema = JSON.parse(fs.readFileSync(a[a.indexOf('--output-schema') + 1], 'utf8'));
+fs.writeFileSync(out, JSON.stringify(schema.required.includes('plan') ? { plan: 'Plano falso', criteria: ['c1', 'c2'] } : { summary: 'ok', findings: [] }));
+`);
+  t.after(() => fs.rmSync(fake, { force: true }));
+  const env = { CHUCK_CODEX_BIN: fake };
+  collab(project, ['start', '--id', 'E1', '--objective', 'x', '--profile', 'collaborative']);
+  const dry = collab(project, ['run', '--id', 'E1'], env);
+  assert.equal(dry.json.executes, false);
+  assert.equal(collab(project, ['status', '--id', 'E1']).json.state, 'planning');
+  const planned = collab(project, ['run', '--id', 'E1', '--execute'], env);
+  assert.equal(planned.status, 0, planned.stderr);
+  assert.equal(planned.json.state, 'implementing');
+  assert.equal(planned.json.externalCalls, '1/7');
+  edit(project, 'feito\n');
+  collab(project, ['record', '--id', 'E1', '--step', 'implement']);
+  const verified = collab(project, ['run', '--id', 'E1', '--execute'], env);
+  assert.equal(verified.json.state, 'done');
+  assert.equal(verified.json.externalCalls, '2/7');
+});
+
+// Agente simulado: o Codex planeia e verifica, o Claude escreve a tentativa seguinte.
+function fakeAgents(t, project, attempts, reviews) {
+  const base = path.join(project, '..', `${path.basename(project)}-`);
+  const state = `${base}state.json`;
+  const fake = `${base}agent.mjs`;
+  fs.writeFileSync(state, JSON.stringify({ attempts, reviews, calls: [] }));
+  fs.writeFileSync(fake, `
+import fs from 'node:fs';
+const a = process.argv.slice(2);
+if (a[0] === '--version') { console.log('fake 1.0'); process.exit(0); }
+if (a.includes('--help')) { console.log('ok'); process.exit(0); }
+const state = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(state));
+const prompt = fs.readFileSync(0, 'utf8');
+if (a[0] === 'exec') {
+  const schema = JSON.parse(fs.readFileSync(a[a.indexOf('--output-schema') + 1], 'utf8'));
+  const planning = schema.required.includes('plan');
+  state.calls.push(planning ? 'plan' : 'verify');
+  const answer = planning ? { plan: 'p', criteria: ['c'] } : { summary: 's', findings: state.reviews.shift() || [] };
+  save();
+  fs.writeFileSync(a[a.indexOf('--output-last-message') + 1], JSON.stringify(answer));
+} else {
+  state.calls.push('implement');
+  state.args = a;
+  state.prompt = prompt;
+  fs.writeFileSync('app.txt', state.attempts.shift());
+  save();
+  console.log(JSON.stringify({ structured_output: { note: 'feito' } }));
+}
+`);
+  t.after(() => { fs.rmSync(fake, { force: true }); fs.rmSync(state, { force: true }); });
+  return { env: { CHUCK_CODEX_BIN: fake, CHUCK_CLAUDE_BIN: fake }, read: () => JSON.parse(fs.readFileSync(state, 'utf8')) };
+}
+
+const check = `check=node -e "process.exit(require('fs').readFileSync('app.txt','utf8').startsWith('ok')?0:1)"`;
+const startAll = (project, id, extra = ['--test', check]) =>
+  collab(project, ['start', '--id', id, '--objective', 'x', '--profile', 'collaborative', ...extra]);
+
+test('--all: teste falhado e finding voltam ao implementador até done, numa invocação', t => {
+  const project = makeProject(t);
+  const fake = fakeAgents(t, project, ['mau\n', 'ok 1\n', 'ok 2\n'], [[bug('Falta um caso')], []]);
+  assert.equal(startAll(project, 'ALL').status, 0);
+  const r = collab(project, ['run', '--id', 'ALL', '--execute', '--all'], fake.env);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.state, 'done');
+  assert.deepEqual(fake.read().calls, ['plan', 'implement', 'implement', 'verify', 'implement', 'verify']);
+  assert.ok(fake.read().args.includes('--settings'), 'o Claude arranca com as proteções');
+});
+
+test('--all: esgotadas as correções escala com saída 3', t => {
+  const project = makeProject(t);
+  const fake = fakeAgents(t, project, ['a\n', 'b\n', 'c\n'], []);
+  startAll(project, 'ESC');
+  const r = collab(project, ['run', '--id', 'ESC', '--execute', '--all'], fake.env);
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.json.state, 'escalated');
+  assert.equal(r.json.externalCalls, '4/7', 'não verifica código com testes a falhar');
+});
+
+test('--all: falha de infraestrutura para, conta a chamada e retoma sem repetir', t => {
+  const project = makeProject(t);
+  const fake = fakeAgents(t, project, ['ok\n'], [[]]);
+  startAll(project, 'RET');
+  const broken = { ...fake.env, CHUCK_CLAUDE_BIN: path.join(project, 'nao-existe') };
+  assert.equal(collab(project, ['run', '--id', 'RET', '--execute', '--all'], broken).status, 1);
+  const r = collab(project, ['run', '--id', 'RET', '--execute', '--all'], fake.env);
+  assert.equal(r.json.state, 'done', r.stderr);
+  assert.deepEqual(fake.read().calls, ['plan', 'implement', 'verify']);
+  assert.equal(r.json.externalCalls, '4/7');
+});
+
+test('--all exige testes declarados e recusa formato inválido', t => {
+  const project = makeProject(t);
+  startAll(project, 'SEM', []);
+  assert.match(collab(project, ['run', '--id', 'SEM', '--execute', '--all']).stderr, /exige testes/);
+  assert.match(startAll(project, 'MAL', ['--test', 'semcomando']).stderr, /nome=comando/);
+});
+
+test('doctor verifica as opções por --help, sem chamar modelos', t => {
+  const project = makeProject(t);
+  const fake = path.join(project, '..', `${path.basename(project)}-doctor.mjs`);
+  fs.writeFileSync(fake, `
+const a = process.argv.slice(2);
+if (a[0] === '--version') console.log('fake 1.0');
+else console.log('--sandbox --output-schema');
+`);
+  t.after(() => fs.rmSync(fake, { force: true }));
+  const r = collab(project, ['doctor'], { CHUCK_CODEX_BIN: fake, CHUCK_CLAUDE_BIN: path.join(project, 'nao-existe') });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.modelCalls, false);
+  assert.equal(r.json.adapters.codex.installed, true);
+  assert.equal(r.json.adapters.codex.automatic, false, 'falta --ephemeral');
+  assert.equal(r.json.adapters.claude.installed, false);
+  assert.equal(r.json.manual.available, true);
+});
+
+test('config de projeto não passa o teto de rondas nem aceita perfis ou agentes desconhecidos', t => {
+  const project = makeProject(t);
+  const config = path.join(project, '.chuck', 'state', 'collab', 'config.json');
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  for (const bad of [{ maxRounds: 9 }, { default: 'turbo' }, { roles: { verifier: 'gemini' } }]) {
+    fs.writeFileSync(config, JSON.stringify(bad));
+    assert.equal(collab(project, ['profile']).status, 1);
+  }
+});
+
+
+test('critical sem colaboração mantém agente único', t => {
+  const project = makeProject(t);
+  const r = collab(project, ['start', '--profile', 'critical', '--objective', 'x']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.packet, false);
+});
+
+test('implementador simulado altera a fixture; falhas contam e permitem retoma', t => {
+  const project = makeProject(t);
+  const fake = path.join(project, '..', `${path.basename(project)}-claude.mjs`);
+  fs.writeFileSync(fake, `import fs from 'node:fs';
+if (process.argv.includes('--version')) { console.log('fake'); process.exit(0); }
+if (fs.existsSync('fail-flag')) process.exit(1);
+if (!process.argv.includes('--print')) process.exit(1);
+fs.writeFileSync('app.txt', 'done\\n');
+console.log(JSON.stringify({structured_output:{note:'feito'}}));`);
+  t.after(() => fs.rmSync(fake, { force: true }));
+  collab(project, ['start', '--id', 'AUTO', '--objective', 'x', '--profile', 'collaborative']);
+  collab(project, ['record', '--id', 'AUTO', '--step', 'plan', '--plan', 'p']);
+  const env = {CHUCK_CLAUDE_BIN:fake};
+  fs.writeFileSync(path.join(project,'fail-flag'),'');
+  assert.equal(collab(project, ['run', '--id', 'AUTO', '--execute'], env).status, 1);
+  assert.equal(collab(project, ['status', '--id', 'AUTO']).json.externalCalls, '1/7');
+  fs.unlinkSync(path.join(project,'fail-flag'));
+  const done = collab(project, ['run', '--id', 'AUTO', '--execute'], env);
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(done.json.state, 'verifying');
+  assert.equal(done.json.externalCalls, '2/7');
+  assert.equal(fs.readFileSync(path.join(project,'app.txt'),'utf8'), 'done\n');
+});

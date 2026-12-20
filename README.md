@@ -186,10 +186,10 @@ Ver também [`.github/SECURITY.md`](.github/SECURITY.md).
 ## Manutenção
 
 - Histórico: [`CHANGELOG.md`](CHANGELOG.md)
-- Política de versionamento: [`.agents/policies/CHANGELOG_POLICY.md`](.agents/policies/CHANGELOG_POLICY.md)
+- Política de versionamento: [`.chuck/policies/CHANGELOG_POLICY.md`](.chuck/policies/CHANGELOG_POLICY.md)
 - Contexto técnico: [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md)
 - Comandos: [`COMMANDS.md`](COMMANDS.md)
-- Contrato de agentes: [`.agents/AGENTS.md`](.agents/AGENTS.md)
+- Contrato de agentes: [`.chuck/AGENTS.md`](.chuck/AGENTS.md)
 
 
 ## Licença

@@ -25,10 +25,10 @@ Correm o script real via `vm.runInContext`, com stubs de `CalendarApp`, `ScriptA
 ## Runtime WELLS
 
 ```bash
-node .agents/tools/validate-project.mjs
+node .chuck/tools/validate-project.mjs
 ```
 
-Confirma contagens e integridade mínima de `.agents/` (versão em `manifest.json` / `toolkit-lock.json`).
+Confirma contagens e integridade mínima de `.chuck/` (versão em `manifest.json` / `toolkit-lock.json`).
 
 ## Git
 
@@ -42,7 +42,7 @@ git diff --check
 
 - Nunca adicionar `Co-authored-by: Cursor <cursoragent@cursor.com>` nem commits em nome de agentes IA.
 - No Cursor: **Settings → Agents → Attribution** — desativar Commit Attribution e PR Attribution.
-- Adaptadores Cursor opcionais vivem em `.agents/adapters/cursor/`; não versionar `.cursor/` na raiz.
+- Adaptadores Cursor opcionais vivem em `.chuck/adapters/cursor/`; não versionar `.cursor/` na raiz.
 - Para limpar histórico existente: `scripts/strip-coauthor-msg.ps1` com `git filter-branch --msg-filter` (ver documentação Git).
 
 ## Instalação e execução
@@ -57,4 +57,4 @@ Este projeto não tem build local nem dependências npm. A instalação é manua
 
 - Não declarar validações como executadas se estes comandos não forem corridos.
 - A execução real depende de permissões do Google Sheets e do Google Calendar.
-- Contrato de agentes: ler `.agents/AGENTS.md` (nunca duplicar regras IA na raiz).
+- Contrato de agentes: ler `.chuck/AGENTS.md` (nunca duplicar regras IA na raiz).

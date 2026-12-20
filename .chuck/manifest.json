@@ -1,0 +1,180 @@
+{
+  "name": "Chuck Agent Runtime",
+  "version": "2.2.0",
+  "entrypoint": ".chuck/AGENTS.md",
+  "prompt": "Lê .chuck/AGENTS.md e <tarefa>.",
+  "counts": {
+    "skills": 61,
+    "roles": 11,
+    "policies": 22,
+    "workflows": 12
+  },
+  "state": [
+    ".chuck/state/TODO.md",
+    ".chuck/state/HANDOFF.md",
+    ".chuck/state/LESSONS.md",
+    ".chuck/state/DECISIONS.md",
+    ".chuck/state/EVIDENCE.md"
+  ],
+  "managedRoots": [
+    ".chuck/core",
+    ".chuck/skills",
+    ".chuck/workflows",
+    ".chuck/roles",
+    ".chuck/policies",
+    ".chuck/ops",
+    ".chuck/mcp",
+    ".chuck/adapters",
+    ".chuck/handoffs",
+    ".chuck/templates",
+    ".chuck/extensions",
+    ".chuck/hooks",
+    ".chuck/setup",
+    ".chuck/tools",
+    ".chuck/knowledge",
+    ".chuck/integrations",
+    ".chuck/vendor",
+    ".chuck/evals"
+  ],
+  "contextPolicy": {
+    "automatic": [],
+    "canonicalOnDemand": [
+      ".chuck/AGENTS.md"
+    ],
+    "defaultMaxWorkflows": 1,
+    "defaultMaxSkills": 2,
+    "maxBootstrapWords": 140,
+    "maxRuntimeWords": 650,
+    "layers": {
+      "core": [
+        ".chuck/AGENTS.md",
+        "request",
+        "direct-files"
+      ],
+      "onDemand": [
+        "INDEX",
+        "workflow",
+        "skills",
+        "roles",
+        "policies",
+        "state",
+        "integrations"
+      ],
+      "evals": "never-during-normal-work"
+    }
+  },
+  "canonicalRuntime": ".chuck/AGENTS.md",
+  "nativeEntrypoints": {},
+  "universalSkillsPath": ".chuck/skills",
+  "claudeAdapter": {
+    "plugin": ".chuck/adapters/claude/plugin",
+    "personalSkills": ".chuck/adapters/claude/user-skills",
+    "marketplaceTarget": "~/.chuck-ai/claude-marketplace",
+    "install": "claude plugin install chuck-runtime@chuck-ai"
+  },
+  "knowledgeGraph": {
+    "root": ".chuck/knowledge",
+    "index": ".chuck/knowledge/INDEX.md",
+    "graph": ".chuck/knowledge/GRAPH.json",
+    "sources": ".chuck/knowledge/SOURCES.yml",
+    "recall": "knowledge recall --query <tema> --project ."
+  },
+  "outputProfiles": {
+    "automatic": [
+      "headroom",
+      "ponytail"
+    ],
+    "prose": [
+      "humanizer",
+      "stop-the-slop"
+    ]
+  },
+  "modelRouting": {
+    "policy": ".chuck/core/MODEL_ROUTING.md",
+    "profiles": [
+      "free",
+      "economical",
+      "premium"
+    ],
+    "providerAgnostic": true
+  },
+  "evals": {
+    "root": ".chuck/evals",
+    "tasks": 10,
+    "scoring": ".chuck/evals/SCORING.md"
+  },
+  "outputHygiene": {
+    "policy": ".chuck/policies/OUTPUT_HYGIENE_POLICY.md",
+    "finalizer": ".chuck/tools/chuck-finalize.mjs",
+    "mode": "safe-deterministic",
+    "automaticClaudeStopHook": ".chuck/extensions/hooks/safe-output-hygiene",
+    "llmCalls": 0,
+    "excludes": [
+      "C2PA",
+      "authorship metadata",
+      "visual watermarks",
+      "ZWJ/ZWNJ",
+      "bidi controls"
+    ]
+  },
+  "currentDocs": {
+    "skill": ".chuck/skills/context7-current-docs/SKILL.md",
+    "integration": "context7-cli",
+    "onDemand": true
+  },
+  "securityGate": {
+    "skill": ".chuck/skills/security-quality-gate/SKILL.md",
+    "tool": ".chuck/tools/security-gate.mjs",
+    "automatic": false
+  },
+  "owner": {
+    "name": "Emanuel Ferreira",
+    "github": "emanuwells"
+  },
+  "githubAutomation": {
+    "policy": ".chuck/policies/GITHUB_AUTOMATION_POLICY.md",
+    "workflow": ".chuck/workflows/60-github-automation.md",
+    "generator": ".chuck/tools/lib/github.mjs",
+    "defaultMode": "dry-run",
+    "preserveExisting": true,
+    "shaPinActions": true
+  },
+  "immutableRuntimeFiles": [
+    ".chuck/AGENTS.md",
+    ".chuck/INDEX.md",
+    ".chuck/manifest.json"
+  ],
+  "independentReview": {
+    "command": ".chuck/tools/chuck-toolkit.mjs review",
+    "backend": "codex-cli",
+    "default": "plan-only",
+    "requiresExplicitExecution": true,
+    "readOnly": true,
+    "protocol": ".chuck/ops/REVIEW_PROTOCOL.md",
+    "verifiedIntegration": "offline-simulator-only",
+    "remoteE2E": "not-tested",
+    "baseDiffSupported": true,
+    "onExplicitCodexRequest": "mandatory-after-tests",
+    "modelOverride": "--model or CHUCK_CODEX_MODEL",
+    "deprecatedNativeMcp": "not-used"
+  },
+  "efficiency": {
+    "command": ".chuck/tools/chuck-toolkit.mjs efficiency",
+    "contextCommand": ".chuck/tools/chuck-toolkit.mjs context",
+    "protocol": ".chuck/ops/EFFICIENCY_PROTOCOL.md",
+    "telemetry": "opt-in-local-aggregate",
+    "cache": "opt-in-content-addressed",
+    "benchmark": "paired-quality-gated",
+    "providerUsageAutoIngest": false,
+    "remoteCalls": 0
+  },
+  "reverseEngineering": {
+    "command": ".chuck/tools/chuck-toolkit.mjs rea",
+    "activation": "reference-behavior-only",
+    "integration": "rea-reverse-engineer-anything",
+    "defaultMode": "route-only",
+    "autoInstall": false,
+    "runWithoutConsent": false,
+    "skillCopy": false
+  }
+}

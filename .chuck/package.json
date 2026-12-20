@@ -1,0 +1,16 @@
+{
+  "name": "chuck-runtime",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "cd .. && node --test .chuck/tests/*.test.mjs",
+    "audit:self": "cd .. && node .chuck/tools/chuck-toolkit.mjs audit --project .",
+    "browser:doctor": "node tools/playwright-doctor.mjs"
+  },
+  "author": {
+    "name": "Emanuel Ferreira",
+    "url": "https://github.com/emanuwells"
+  },
+  "license": "UNLICENSED"
+}
