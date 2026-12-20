@@ -1,4 +1,4 @@
-# Knowledge graph WELLS
+# Knowledge graph Chuck
 
 Conhecimento curado e durável do projeto. Não é um dump do código, chat ou logs.
 
@@ -12,14 +12,14 @@ Conhecimento curado e durável do projeto. Não é um dump do código, chat ou l
 ## Fluxo
 
 ```bash
-node .agents/tools/wells-toolkit.mjs knowledge source add --project . --id auth-code --path src/auth --source-type code --apply
-node .agents/tools/wells-toolkit.mjs knowledge add --project . --type decision --id auth-jwt --title "Autenticação JWT" --apply
+node .chuck/tools/chuck-toolkit.mjs knowledge source add --project . --id auth-code --path src/auth --source-type code --apply
+node .chuck/tools/chuck-toolkit.mjs knowledge add --project . --type decision --id auth-jwt --title "Autenticação JWT" --apply
 # Associar a fonte no frontmatter e preencher a página.
-node .agents/tools/wells-toolkit.mjs knowledge source verify --project . --apply
-node .agents/tools/wells-toolkit.mjs knowledge build --project . --apply
-node .agents/tools/wells-toolkit.mjs knowledge lint --project .
-node .agents/tools/wells-toolkit.mjs knowledge coverage --project .
-node .agents/tools/wells-toolkit.mjs knowledge stale --project .
+node .chuck/tools/chuck-toolkit.mjs knowledge source verify --project . --apply
+node .chuck/tools/chuck-toolkit.mjs knowledge build --project . --apply
+node .chuck/tools/chuck-toolkit.mjs knowledge lint --project .
+node .chuck/tools/chuck-toolkit.mjs knowledge coverage --project .
+node .chuck/tools/chuck-toolkit.mjs knowledge stale --project .
 ```
 
 `build` é idempotente: não altera timestamp, grafo ou log sem mudança semântica.

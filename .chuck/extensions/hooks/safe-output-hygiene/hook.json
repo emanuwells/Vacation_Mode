@@ -1,6 +1,6 @@
 {
   "name": "safe-output-hygiene",
-  "description": "Executa higiene determinística WELLS após alterações e no fecho, sem LLM nem remoção de proveniência/metadata.",
+  "description": "Executa higiene determinística Chuck após alterações e no fecho, sem LLM nem remoção de proveniência/metadata.",
   "enabled": true,
   "events": [
     "PostToolUse",
