@@ -41,3 +41,6 @@ Vacation_Mode_EF.js
 /.claude/settings.json
 /.claude/settings.local.json
 /.claude/settings*.chuck-backup-*
+
+# Modelos genéricos do runtime Chuck (sem valores reais).
+!.chuck/templates/.env.example
