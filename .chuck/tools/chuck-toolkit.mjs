@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.3.0
+ * Chuck runtime 2.3.1
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.
@@ -20,7 +20,8 @@ import { efficiencyCommand } from './lib/efficiency.mjs';
 import { simplifyCommand } from './lib/simplify.mjs';
 import { contextCommand } from './lib/context.mjs';
 import { reaCommand } from './lib/rea.mjs';
-import { distributable, distributionFiles } from './lib/distribution.mjs';
+import { distributable, distributionFiles, matchesHash } from './lib/distribution.mjs';
+import { git, upstreamState, publishedDifferences } from './lib/alignment.mjs';
 
 const TOOL_FILE = fileURLToPath(import.meta.url);
 const TOOLKIT_ROOT = path.resolve(path.dirname(TOOL_FILE), '..', '..');
@@ -89,18 +90,6 @@ function stamp() {
 /** Calcula SHA-256 de um ficheiro. */
 function hash(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
-/** Aceita apenas diferenças de fins de linha em texto UTF-8 portável. */
-function matchesHash(file, expected) {
-  if (!expected) return false;
-  const data = fs.readFileSync(file);
-  const digest = value => crypto.createHash('sha256').update(value).digest('hex');
-  if (digest(data) === expected) return true;
-  const text = data.toString('utf8');
-  if (data.includes(0) || !Buffer.from(text).equals(data)) return false;
-  const lf = text.replace(/\r\n/g, '\n');
-  return digest(Buffer.from(lf)) === expected || digest(Buffer.from(lf.replace(/\n/g, '\r\n'))) === expected;
 }
 
 /** Lista ficheiros recursivamente, por ordem estável. */
@@ -578,28 +567,112 @@ function audit(project) {
 }
 
 /** Prepara os dois destinos a partir do mesmo pacote genérico e enumera consumidores locais. */
+const statusFile = () => path.join(TOOLKIT_ROOT, '.local', 'distributions', 'status.json');
+
+function readStatus() {
+  try { return JSON.parse(fs.readFileSync(statusFile(), 'utf8')); }
+  catch { return null; }
+}
+
+function writeStatus(status) {
+  ensure(path.dirname(statusFile()));
+  fs.writeFileSync(statusFile(), JSON.stringify({ ...status, updatedAt: new Date().toISOString() }, null, 2) + '\n');
+}
+
+/** Digest do material distribuível atual, para saber se a preparação registada ainda é a vigente. */
+function sourceDigest(lock) {
+  return crypto.createHash('sha256').update(JSON.stringify(lock)).digest('hex').slice(0, 12);
+}
+
+/** Confirma no remoto de cada checkout de distribuição se o runtime preparado já está publicado. */
+function distributionStatus(args) {
+  const source = runtimeLockFromToolkit(path.join(TOOLKIT_ROOT, '.local', 'distributions', 'generic'));
+  const digest = sourceDigest(source);
+  const previous = readStatus();
+  const current = previous?.digest === digest ? previous : { runtimeVersion: VERSION, digest, state: 'pending' };
+  const root = path.join(TOOLKIT_ROOT, '.local', 'distributions', 'checkouts');
+  const officials = ['Chuck_AI_Toolkit', 'Chuck_Project_Template'];
+  // Contam para o estado global os destinos oficiais e os consumidores do inventário; o resto é informativo.
+  let inventory = [];
+  try { inventory = JSON.parse(fs.readFileSync(path.join(root, '..', 'consumer-checkouts.json'), 'utf8')).map(item => item.name); }
+  catch { /* Sem inventário: só os destinos oficiais. */ }
+  const required = new Set([...officials, ...inventory]);
+  const names = new Set(required);
+  if (fs.existsSync(root)) for (const entry of fs.readdirSync(root, { withFileTypes: true })) if (entry.isDirectory()) names.add(entry.name);
+  const destinations = [...names].sort().map(name => {
+    const directory = path.join(root, name);
+    if (!fs.existsSync(path.join(directory, '.git'))) return { name, state: 'unverified', reason: 'sem checkout' };
+    const upstream = upstreamState(directory, { offline: Boolean(args.offline), fetch: Boolean(args.fetch) });
+    if (upstream.state !== 'confirmed') return { name, state: 'unverified', reason: 'remoto ' + upstream.state };
+    const url = git(directory, ['config', '--get', `remote.${upstream.remote}.url`]).stdout.trim().replace(/[/\\]+$/, '').replace(/\.git$/i, '');
+    if (url.split(/[/\\:]/).pop().toLowerCase() !== name.toLowerCase()) return { name, state: 'unverified', reason: 'remoto de outro repositório' };
+    let lock;
+    try { lock = JSON.parse(git(directory, ['show', upstream.remoteSha + ':.chuck/toolkit-lock.json']).stdout); }
+    catch { return { name, state: 'outdated', commit: upstream.remoteSha, reason: 'sem lock publicado' }; }
+    // Os destinos oficiais exigem tudo; nos consumidores as extensões são personalizações preservadas.
+    const found = publishedDifferences(directory, upstream.remoteSha, source.files);
+    const official = officials.includes(name);
+    const differing = official ? [...found.differing, ...found.customised] : found.differing;
+    const published = lock.version === source.version && !differing.length;
+    return { name, state: published ? 'published' : 'outdated', commit: upstream.remoteSha, version: lock.version, differingCount: differing.length };
+  });
+  const published = destinations.every(item => !required.has(item.name) || item.state === 'published');
+  const state = published ? 'published' : current.state === 'published' ? 'prepared' : current.state;
+  if (!args.offline) writeStatus({ ...current, state, destinations });
+  console.log(JSON.stringify({ runtimeVersion: VERSION, digest, state, destinations }, null, 2));
+}
+
+/** Prepara os pacotes; uma falha fica registada e a execução seguinte retoma. */
 function prepareDistribution(changedOnly = false) {
+  try {
+    buildDistribution(changedOnly);
+  } catch (error) {
+    const digest = sourceDigest(runtimeLockFromToolkit(path.join(TOOLKIT_ROOT, '.local', 'distributions', 'generic')));
+    writeStatus({ runtimeVersion: VERSION, digest, state: 'failed', error: String(error.message).slice(0, 2000) });
+    throw error;
+  }
+}
+
+function packageName(name, digest) {
+  return path.join(TOOLKIT_ROOT, '.local', 'distributions', name + '-' + VERSION + '-' + digest);
+}
+
+function completePackage(destination, lock) {
+  const packaged = readLock(destination) || {};
+  return packaged.version === lock.version && Object.keys(packaged.files || {}).length === Object.keys(lock.files).length &&
+    Object.entries(lock.files).every(([relative, expected]) => packaged.files[relative] === expected &&
+      fs.existsSync(path.join(destination, relative)) && matchesHash(path.join(destination, relative), expected));
+}
+
+/** Só dispensa a preparação quando o estado registado e os pacotes continuam válidos. */
+function preparationCurrent() {
+  const lock = runtimeLockFromToolkit(path.join(TOOLKIT_ROOT, '.local', 'distributions', 'generic'));
+  const digest = sourceDigest(lock);
+  const status = readStatus();
+  return status?.digest === digest && ['prepared', 'published'].includes(status.state) &&
+    ['Chuck_AI_Toolkit', 'Chuck_Project_Template'].every(name => completePackage(packageName(name, digest), lock));
+}
+
+function buildDistribution(changedOnly) {
   const sourceLock = runtimeLockFromToolkit(TOOLKIT_ROOT);
   const previous = readLock(TOOLKIT_ROOT);
   if (changedOnly && sourceLock.version === previous.version &&
       Object.keys(sourceLock.files).length === Object.keys(previous.files || {}).length &&
-      Object.keys(sourceLock.files).every(file => matchesHash(path.join(TOOLKIT_ROOT, file), previous.files?.[file]))) return;
+      Object.keys(sourceLock.files).every(file => matchesHash(path.join(TOOLKIT_ROOT, file), previous.files?.[file])) &&
+      preparationCurrent()) return;
   const local = path.join(TOOLKIT_ROOT, '.local', 'distributions');
   const lock = runtimeLockFromToolkit(path.join(local, 'generic'));
-  const digest = crypto.createHash('sha256').update(JSON.stringify(lock)).digest('hex').slice(0, 12);
+  const digest = sourceDigest(lock);
   ensure(local);
   for (const name of ['Chuck_AI_Toolkit', 'Chuck_Project_Template']) {
-    const destination = path.join(local, name + '-' + VERSION + '-' + digest);
+    const destination = packageName(name, digest);
+    // Um pacote incompleto é material gerado nesta pasta: reconstrói-se.
+    if (fs.existsSync(destination) && !completePackage(destination, lock)) fs.rmSync(destination, { recursive: true, force: true });
     if (!fs.existsSync(destination)) {
       const result = spawnSync(process.execPath, [path.join(TOOLKIT_ROOT, '.chuck/tools/chuck-layout.mjs'), 'pack', destination, '--apply'], { encoding: 'utf8' });
       if (result.status !== 0) throw new Error(result.error?.message || result.stderr || 'Falha ao preparar distribuição');
     }
-    const packaged = readLock(destination);
-    if (packaged.version !== lock.version || Object.keys(packaged.files || {}).length !== Object.keys(lock.files).length ||
-        !Object.entries(lock.files).every(([relative, expected]) => packaged.files[relative] === expected &&
-          fs.existsSync(path.join(destination, relative)) && matchesHash(path.join(destination, relative), expected))) {
-      throw new Error('Conteúdo da distribuição divergente: ' + destination);
-    }
+    if (!completePackage(destination, lock)) throw new Error('Conteúdo da distribuição divergente: ' + destination);
     const result = spawnSync(process.execPath, [TOOL_FILE, 'audit', '--project', destination], { encoding: 'utf8' });
     if (result.status !== 0) throw new Error(result.error?.message || result.stderr || 'Distribuição inválida');
     const scanner = path.join(TOOLKIT_ROOT, 'scripts', 'check_publish.py');
@@ -646,6 +719,7 @@ function prepareDistribution(changedOnly = false) {
   fs.writeFileSync(path.join(local, 'consumers-' + VERSION + '-' + digest + '.json'), JSON.stringify(consumers, null, 2) + '\n');
   console.log('Planos de consumidores locais: ' + consumers.length);
   fs.writeFileSync(path.join(TOOLKIT_ROOT, '.chuck/toolkit-lock.json'), JSON.stringify(sourceLock, null, 2) + '\n');
+  writeStatus({ runtimeVersion: VERSION, digest, state: 'prepared' });
 }
 
 /** Atualiza a cópia do runtime no Project Template. */
@@ -923,6 +997,7 @@ function main() {
 
   if (command === 'configure') return configure(args, Boolean(args.apply));
   if (command === 'refresh-template') {
+    if (args.status) return distributionStatus(args);
     if (args.prepare) return prepareDistribution(Boolean(args.changed));
     if (typeof args.template !== 'string') throw new Error('Indica --template explicitamente.');
     return refreshTemplate(path.resolve(args.template), Boolean(args.apply), Boolean(args.distribution));

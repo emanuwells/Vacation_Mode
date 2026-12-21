@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { upstreamState, canonicalComparison } from './alignment.mjs';
 
 const CACHE = '.chuck/cache/context';
 const EXT = new Set(['.md', '.mdx', '.txt', '.json', '.yml', '.yaml']);
@@ -37,7 +38,8 @@ export function contextCommand(project, args) {
     const git = args => spawnSync('git', args, { cwd: project, encoding: 'utf8' });
     const status = git(['status', '--porcelain']);
     const head = git(['rev-parse', 'HEAD']);
-    const upstream = git(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']);
+    const network = { offline: Boolean(args.offline), fetch: Boolean(args.fetch) };
+    const upstream = upstreamState(project, network);
     const manifests = ['package.json', 'pyproject.toml', 'requirements.txt', 'composer.json', 'go.mod', 'Cargo.toml', 'frontend/package.json', 'dashboard/requirements.txt'].filter(file => fs.existsSync(path.join(project, file)));
     const readVersion = file => {
       try { return JSON.parse(fs.readFileSync(path.join(project, file), 'utf8')).version; }
@@ -67,8 +69,8 @@ export function contextCommand(project, args) {
     }
     console.log(JSON.stringify({
       reading: 'explicit-only', cache: 'opt-in', cacheRoot: CACHE, defaultMaxApproxTokens: 1200, maxFileBytes: 2097152, exactTokenizer: false,
-      project, checkedAt: new Date().toISOString(), git: { head: head.status === 0 ? head.stdout.trim() : null, dirty: status.status === 0 ? Boolean(status.stdout.trim()) : null, divergence: upstream.status === 0 ? upstream.stdout.trim() : null },
-      runtime: { node: process.version, manifest: readVersion('.chuck/manifest.json'), lock: readVersion('.chuck/toolkit-lock.json'), contractMatchesLock },
+      project, checkedAt: new Date().toISOString(), git: { head: head.status === 0 ? head.stdout.trim() : null, dirty: status.status === 0 ? Boolean(status.stdout.trim()) : null, divergence: upstream.ahead === null ? null : `${upstream.ahead}\t${upstream.behind}`, upstream },
+      runtime: { node: process.version, manifest: readVersion('.chuck/manifest.json'), lock: readVersion('.chuck/toolkit-lock.json'), contractMatchesLock, distribution: canonicalComparison(project, { ...network, canonical: typeof args.canonical === 'string' ? args.canonical : undefined }) },
       context: ['PROJECT_CONTEXT.md', 'COMMANDS.md', '.chuck/state/HANDOFF.md'].filter(file => fs.existsSync(path.join(project, file))),
       manifests, dependencies
     }, null, 2)); return;

@@ -1,6 +1,6 @@
 {
   "name": "Chuck Agent Runtime",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "entrypoint": ".chuck/AGENTS.md",
   "prompt": "Chuck, [tarefa]",
   "counts": {

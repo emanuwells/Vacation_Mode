@@ -24,5 +24,12 @@ if (result.status === 0 && fs.existsSync(path.join(project, 'docs/TOOLKIT.md')) 
     fs.existsSync(path.join(project, 'bin/chuck')) && fs.existsSync(path.join(runtime, 'templates/AGENTS.project.md'))) {
   const prepared = spawnSync(process.execPath, [path.join(runtime, 'tools/chuck-toolkit.mjs'), 'refresh-template', '--prepare', '--changed'], { cwd: project, encoding: 'utf8' });
   if (prepared.stdout) process.stderr.write(prepared.stdout);
-  if (prepared.status !== 0) process.stderr.write('Chuck: preparação de distribuição pendente. ' + (prepared.error?.message || prepared.stderr || '') + '\n');
+  // A distribuição tem estado próprio e não altera o resultado da implementação.
+  let status = null;
+  try { status = JSON.parse(fs.readFileSync(path.join(project, '.local/distributions/status.json'), 'utf8')); }
+  catch { /* Sem registo: pendente. */ }
+  const state = prepared.status !== 0 ? 'failed' : status?.state || 'pending';
+  const label = { prepared: 'preparada', published: 'publicada', pending: 'pendente', failed: 'falhada' }[state] || state;
+  process.stderr.write(`Chuck: implementação concluída; distribuição ${label}.\n`);
+  if (state === 'failed') process.stderr.write((prepared.error?.message || prepared.stderr || '') + 'Retoma: node .chuck/tools/chuck-toolkit.mjs refresh-template --prepare\n');
 }

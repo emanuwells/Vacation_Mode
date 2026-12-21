@@ -1,6 +1,22 @@
 /** Shared distribution boundaries for pack, migration and sync. */
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+
+/** Aceita apenas diferenças de fins de linha em texto UTF-8 portável. */
+export function matchesHash(file, expected) {
+  return Boolean(expected) && matchesContent(fs.readFileSync(file), expected);
+}
+
+export function matchesContent(data, expected) {
+  if (!expected) return false;
+  const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+  if (digest(data) === expected) return true;
+  const text = data.toString('utf8');
+  if (data.includes(0) || !Buffer.from(text).equals(data)) return false;
+  const lf = text.replace(/\r\n/g, '\n');
+  return digest(Buffer.from(lf)) === expected || digest(Buffer.from(lf.replace(/\n/g, '\r\n'))) === expected;
+}
 export function distributable(relative, directory = false) {
   const name = relative.replace(/^\.chuck\//, '');
   if (/^(?:state|knowledge|migration|cache|history|local|private|backups)\//i.test(name)) return false;
