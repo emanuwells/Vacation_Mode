@@ -4,6 +4,7 @@ Usa a versão definida pelo projeto ou uma versão fixa registada no catálogo. 
 
 | Ferramenta | Aplicação | Comando de leitura / evidência |
 |---|---|---|
+| UI local | Candidatos de zoom e foco | `simplify scan --tool ui --project . --path frontend` |
 | Knip | JS/TS: dependências, exports e ficheiros | `knip --reporter json`; configurar entrypoints/workspaces/plugins antes de avaliar |
 | Ruff | Python: imports/variáveis | `python -m ruff check --select F401,F841 --output-format json --no-cache .` |
 | Vulture | Python: candidatos mortos | `python -m vulture . --min-confidence 80`; distinguir callbacks e uso dinâmico |

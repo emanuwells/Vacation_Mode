@@ -19,9 +19,13 @@ function git(project, ...args) {
 function makeProject(t) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-collab-test-'));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
-  fs.cpSync(path.join(root, '.chuck'), path.join(project, '.chuck'), { recursive: true });
+  for (const relative of ['.chuck/core/collaboration.json', '.chuck/adapters/claude/settings.json', '.chuck/AGENTS.md', '.chuck/agent-entrypoint.md']) {
+    const target = path.join(project, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(root, relative), target);
+  }
   fs.writeFileSync(path.join(project, 'app.txt'), 'v0\n');
-  fs.writeFileSync(path.join(project, '.gitignore'), '');
+  fs.writeFileSync(path.join(project, '.gitignore'), 'fail-flag\n');
   git(project, 'init', '-q');
   git(project, 'config', 'user.email', 'teste@example.invalid');
   git(project, 'config', 'user.name', 'Teste');
@@ -40,7 +44,7 @@ function collab(project, args, env = {}) {
 const edit = (project, text) => fs.writeFileSync(path.join(project, 'app.txt'), text);
 const findings = (project, list, name = 'findings.json') => {
   const file = path.join(project, '..', `${path.basename(project)}-${name}`);
-  fs.writeFileSync(file, JSON.stringify({ summary: 'revisão', findings: list }));
+  fs.writeFileSync(file, JSON.stringify({ summary: 'revisão', criteriaEvaluated: true, unmetCriteria: [], findings: list }));
   return file;
 };
 const bug = (message, severity = 'high') => ({ severity, file: 'app.txt', line: 1, message, recommendation: 'corrigir' });
@@ -161,7 +165,7 @@ if (a[0] === 'exec' && a.includes('--help')) { console.log('--sandbox --output-s
 fs.readFileSync(0, 'utf8');
 const out = a[a.indexOf('--output-last-message') + 1];
 const schema = JSON.parse(fs.readFileSync(a[a.indexOf('--output-schema') + 1], 'utf8'));
-fs.writeFileSync(out, JSON.stringify(schema.required.includes('plan') ? { plan: 'Plano falso', criteria: ['c1', 'c2'] } : { summary: 'ok', findings: [] }));
+fs.writeFileSync(out, JSON.stringify(schema.required.includes('plan') ? { plan: 'Plano falso', criteria: ['c1', 'c2'] } : { summary: 'ok', criteriaEvaluated: true, unmetCriteria: [], findings: [] }));
 `);
   t.after(() => fs.rmSync(fake, { force: true }));
   const env = { CHUCK_CODEX_BIN: fake };
@@ -178,6 +182,16 @@ fs.writeFileSync(out, JSON.stringify(schema.required.includes('plan') ? { plan: 
   const verified = collab(project, ['run', '--id', 'E1', '--execute'], env);
   assert.equal(verified.json.state, 'done');
   assert.equal(verified.json.externalCalls, '2/7');
+});
+
+test('o perfil do executor mantém todas as proteções do adaptador', { skip: !fs.existsSync(path.join(root, '.chuck/adapters/claude/settings.executor.json')) && 'executor privado excluído da distribuição genérica' }, () => {
+  const read = name => JSON.parse(fs.readFileSync(path.join(root, '.chuck', 'adapters', 'claude', name), 'utf8'));
+  const base = read('settings.json');
+  const executor = read('settings.executor.json');
+  for (const rule of base.permissions.deny) assert.ok(executor.permissions.deny.includes(rule), rule);
+  assert.deepEqual(executor.hooks, base.hooks);
+  assert.equal(executor.sandbox.enabled, true);
+  assert.equal(executor.sandbox.failIfUnavailable, true);
 });
 
 // Agente simulado: o Codex planeia e verifica, o Claude escreve a tentativa seguinte.
@@ -198,7 +212,7 @@ if (a[0] === 'exec') {
   const schema = JSON.parse(fs.readFileSync(a[a.indexOf('--output-schema') + 1], 'utf8'));
   const planning = schema.required.includes('plan');
   state.calls.push(planning ? 'plan' : 'verify');
-  const answer = planning ? { plan: 'p', criteria: ['c'] } : { summary: 's', findings: state.reviews.shift() || [] };
+  const answer = planning ? { plan: 'p', criteria: ['c'] } : { summary: 's', criteriaEvaluated: true, unmetCriteria: [], findings: state.reviews.shift() || [] };
   save();
   fs.writeFileSync(a[a.indexOf('--output-last-message') + 1], JSON.stringify(answer));
 } else {
@@ -218,11 +232,26 @@ const check = `check=node -e "process.exit(require('fs').readFileSync('app.txt',
 const startAll = (project, id, extra = ['--test', check]) =>
   collab(project, ['start', '--id', id, '--objective', 'x', '--profile', 'collaborative', ...extra]);
 
+// A sessão de teste executa apenas a fixture de dados criada neste ficheiro.
+function runWithSessionTests(project, id, env) {
+  const args = ['run', '--id', id, '--execute', '--all'];
+  let result = collab(project, args, env);
+  while (result.json?.pendingTests) {
+    assert.equal(result.json.state, 'verifying');
+    const pass = fs.readFileSync(path.join(project, 'app.txt'), 'utf8').startsWith('ok');
+    const recorded = collab(project, ['record', '--id', id, '--step', 'test', '--suite', 'check', '--result', pass ? 'pass' : 'fail']);
+    if (recorded.status === 3) return recorded;
+    assert.equal(recorded.status, 0, recorded.stderr);
+    result = collab(project, args, env);
+  }
+  return result;
+}
+
 test('--all: teste falhado e finding voltam ao implementador até done, numa invocação', t => {
   const project = makeProject(t);
   const fake = fakeAgents(t, project, ['mau\n', 'ok 1\n', 'ok 2\n'], [[bug('Falta um caso')], []]);
   assert.equal(startAll(project, 'ALL').status, 0);
-  const r = collab(project, ['run', '--id', 'ALL', '--execute', '--all'], fake.env);
+  const r = runWithSessionTests(project, 'ALL', fake.env);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.json.state, 'done');
   assert.deepEqual(fake.read().calls, ['plan', 'implement', 'implement', 'verify', 'implement', 'verify']);
@@ -233,7 +262,7 @@ test('--all: esgotadas as correções escala com saída 3', t => {
   const project = makeProject(t);
   const fake = fakeAgents(t, project, ['a\n', 'b\n', 'c\n'], []);
   startAll(project, 'ESC');
-  const r = collab(project, ['run', '--id', 'ESC', '--execute', '--all'], fake.env);
+  const r = runWithSessionTests(project, 'ESC', fake.env);
   assert.equal(r.status, 3, r.stderr);
   assert.equal(r.json.state, 'escalated');
   assert.equal(r.json.externalCalls, '4/7', 'não verifica código com testes a falhar');
@@ -245,10 +274,10 @@ test('--all: falha de infraestrutura para, conta a chamada e retoma sem repetir'
   startAll(project, 'RET');
   const broken = { ...fake.env, CHUCK_CLAUDE_BIN: path.join(project, 'nao-existe') };
   assert.equal(collab(project, ['run', '--id', 'RET', '--execute', '--all'], broken).status, 1);
-  const r = collab(project, ['run', '--id', 'RET', '--execute', '--all'], fake.env);
+  const r = runWithSessionTests(project, 'RET', fake.env);
   assert.equal(r.json.state, 'done', r.stderr);
   assert.deepEqual(fake.read().calls, ['plan', 'implement', 'verify']);
-  assert.equal(r.json.externalCalls, '4/7');
+  assert.equal(r.json.externalCalls, '3/7');
 });
 
 test('--all exige testes declarados e recusa formato inválido', t => {
@@ -299,7 +328,7 @@ test('implementador simulado altera a fixture; falhas contam e permitem retoma',
   const fake = path.join(project, '..', `${path.basename(project)}-claude.mjs`);
   fs.writeFileSync(fake, `import fs from 'node:fs';
 if (process.argv.includes('--version')) { console.log('fake'); process.exit(0); }
-if (fs.existsSync('fail-flag')) process.exit(1);
+if (fs.existsSync('fail-flag')) { console.error('authentication required'); process.exit(1); }
 if (!process.argv.includes('--print')) process.exit(1);
 fs.writeFileSync('app.txt', 'done\\n');
 console.log(JSON.stringify({structured_output:{note:'feito'}}));`);
@@ -308,12 +337,62 @@ console.log(JSON.stringify({structured_output:{note:'feito'}}));`);
   collab(project, ['record', '--id', 'AUTO', '--step', 'plan', '--plan', 'p']);
   const env = {CHUCK_CLAUDE_BIN:fake};
   fs.writeFileSync(path.join(project,'fail-flag'),'');
-  assert.equal(collab(project, ['run', '--id', 'AUTO', '--execute'], env).status, 1);
+  assert.match(collab(project, ['run', '--id', 'AUTO', '--execute'], env).stderr, /autenticação/);
   assert.equal(collab(project, ['status', '--id', 'AUTO']).json.externalCalls, '1/7');
   fs.unlinkSync(path.join(project,'fail-flag'));
+  const ended = spawnSync(process.execPath, ['-e', '']);
+  fs.writeFileSync(path.join(project, '.chuck/state/collab/execution.lock'), String(ended.pid));
   const done = collab(project, ['run', '--id', 'AUTO', '--execute'], env);
   assert.equal(done.status, 0, done.stderr);
   assert.equal(done.json.state, 'verifying');
   assert.equal(done.json.externalCalls, '2/7');
   assert.equal(fs.readFileSync(path.join(project,'app.txt'),'utf8'), 'done\n');
+});
+
+
+test('routing considera risco operacional e complexidade separadamente', t => {
+  const project = makeProject(t);
+  for (const [intent, complexity, environment, expected] of [
+    ['consultation', 'simple', 'local', 'direct'], ['diagnosis', 'complex', 'local', 'direct'],
+    ['bugfix', 'simple', 'local', 'direct'], ['feature', 'complex', 'local', 'collaborative'],
+    ['frontend', 'complex', 'local', 'collaborative'], ['database', 'simple', 'local', 'direct'],
+    ['bugfix', 'simple', 'production', 'critical'], ['deploy', 'simple', 'local', 'critical']]) {
+    const r = collab(project, ['route', '--intent', intent, '--complexity', complexity, '--environment', environment]);
+    assert.equal(r.json.profile, expected, r.stderr);
+  }
+  const risk = collab(project, ['route', '--intent', 'bugfix', '--environment', 'production', '--profile', 'direct']);
+  assert.equal(risk.json.operatorApproval, true);
+  assert.equal(risk.json.profile, 'critical');
+  assert.equal(collab(project, ['profile', '--budget', '0']).status, 0);
+  assert.equal(collab(project, ['route', '--intent', 'feature', '--complexity', 'complex']).json.profile, 'direct');
+  assert.equal(collab(project, ['profile', '--budget', '8']).status, 1);
+});
+
+test('erro material de severidade baixa bloqueia a conclusão', t => {
+  const project = makeProject(t);
+  collab(project, ['start', '--id', 'MAT', '--objective', 'x', '--complexity', 'complex']);
+  collab(project, ['record', '--id', 'MAT', '--step', 'plan', '--plan', 'p']);
+  edit(project, 'ok');
+  collab(project, ['record', '--id', 'MAT', '--step', 'implement']);
+  const r = collab(project, ['record', '--id', 'MAT', '--step', 'verify', '--file', findings(project, [{ ...bug('Requisito incumprido', 'low'), material: true }])]);
+  assert.equal(r.json.state, 'reworking');
+  edit(project, 'ok 2');
+  collab(project, ['record', '--id', 'MAT', '--step', 'implement']);
+  const review = findings(project, [], 'criteria.json');
+  fs.writeFileSync(review, JSON.stringify({ summary: 'incompleto', criteriaEvaluated: true, unmetCriteria: ['Falta requisito'], findings: [] }));
+  assert.equal(collab(project, ['record', '--id', 'MAT', '--step', 'verify', '--file', review]).json.state, 'reworking');
+});
+
+test('ativação Claude local preserva deny e hooks', t => {
+  const project = makeProject(t);
+  const directory = path.join(project, '.claude');
+  fs.mkdirSync(directory);
+  const target = path.join(directory, 'settings.json');
+  fs.writeFileSync(target, JSON.stringify({ permissions: { deny: ['Bash(custom *)'] } }));
+  assert.equal(collab(project, ['activate']).status, 0);
+  const loaded = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert.ok(loaded.permissions.deny.includes('Bash(custom *)'));
+  assert.ok(loaded.permissions.deny.includes('Edit(/.chuck/**)'));
+  assert.ok(loaded.hooks.SessionStart.length);
+  assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /\.chuck\/AGENTS.md/);
 });

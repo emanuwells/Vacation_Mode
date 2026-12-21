@@ -8,7 +8,9 @@ Adicionar automação proporcional ao projeto sem inventar comandos, alargar per
 
 ## Baseline
 
-Para projetos alojados no GitHub, considerar por defeito:
+Os workflows do GitHub Actions são opcionais e só se geram com `--actions`, porque os minutos são pagos em repositórios privados. Sem a opção, o gerador trata apenas do `dependabot.yml`; a validação corre localmente.
+
+Para projetos alojados no GitHub, considerar:
 
 1. `Chuck Runtime`: validação determinística do runtime `.chuck/`.
 2. CI da stack apenas quando a stack/comandos são detetáveis no repositório.
@@ -54,6 +56,7 @@ Aplicar apenas depois de rever o plano:
 
 ```bash
 node .chuck/tools/chuck-toolkit.mjs github --project . --apply
+node .chuck/tools/chuck-toolkit.mjs github --project . --actions --apply
 ```
 
 Opções sensíveis são explícitas:

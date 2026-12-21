@@ -5,6 +5,8 @@ description: Audita estrutura e remove ficheiros temporários, duplicados ou obs
 
 # Higiene do repositório
 
+Aplica os critérios de simplificação de código em `.chuck/skills/code-simplification/SKILL.md`.
+
 1. Listar candidatos e respetivas referências.
 2. Confirmar uso em imports, scripts, CI, documentação e build.
 3. Distinguir gerado, cache, artefacto, fonte e configuração.

@@ -1,12 +1,7 @@
 # Codex
 
-Modo universal:
+Modo universal: `Chuck, [tarefa]`.
 
-```text
-Lê .chuck/AGENTS.md e <tarefa>.
-```
-
-`configure --agent codex --apply` pode adicionar uma regra curta ao perfil do
-utilizador. Não é necessário criar `.codex/` no projeto.
+O sync ou a ativação local gera um ponteiro `AGENTS.md` para o contrato único em `.chuck/AGENTS.md`, preservando instruções do projeto. Num checkout existente, `node .chuck/tools/chuck-toolkit.mjs collab activate --project .` atualiza os entrypoints. A configuração pessoal do Codex é opcional.
 
 Modelo/provider: seguir `.chuck/core/MODEL_ROUTING.md`; o adapter não fixa modelos concretos.

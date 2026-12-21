@@ -6,15 +6,15 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { activateEntrypoints } from './lib/collab.mjs';
+import { distributionFiles } from './lib/distribution.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const legacyNames = ['.agents', '.wells'];
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 const digest = data => createHash('sha256').update(data).digest('hex');
 const hash = file => digest(fs.readFileSync(file));
-const preserve = /^(state|knowledge|extensions|migration)\//;
-// Dados locais não fazem parte da distribuição genérica.
-const privateFiles = /^(state|knowledge|migration|cache)\/|^adapters\/claude\/\.local\/|^toolkit-lock\.json$/;
+const preserve = /^(state|knowledge|extensions|migration)\/|^adapters\/claude\/settings\.executor\.json$/;
 
 function files(root, directory = root) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -26,7 +26,7 @@ function files(root, directory = root) {
 }
 // Ficheiros que distribuímos. O contrato deste projeto tem regras próprias; os outros recebem o genérico.
 function distribution() {
-  const canonical = new Map(files(source).filter(name => !privateFiles.test(name)).map(name => [name, path.join(source, name)]));
+  const canonical = new Map(distributionFiles(source).map(name => [name, path.join(source, name)]));
   const generic = path.join(source, 'templates', 'AGENTS.project.md');
   if (exists(generic)) canonical.set('AGENTS.md', generic);
   return canonical;
@@ -95,6 +95,7 @@ function pack(destination, apply) {
   for (const [name, from] of canonical) copy(from, path.join(runtime, name));
   addDefaults(runtime);
   writeLock(runtime, canonical);
+  activateEntrypoints(staging, '.chuck', true);
   fs.renameSync(staging, destination);
 }
 function matches(file, expected) {
@@ -159,6 +160,8 @@ function plan(project) {
     if (name === 'toolkit-lock.json') continue;
     const from = path.join(root, name);
     const managed = matches(from, lock[`${old[0]}/${name}`]);
+    // Distribuídos sem alterações em extensions/ e o guia do knowledge levam a versão atual: a antiga aponta para a pasta legada.
+    if (managed && (name === 'knowledge/README.md' || (name.startsWith('extensions/') && canonical.has(name)))) continue;
     if (preserve.test(name) || !managed) {
       if (canonical.has(name) && !preserve.test(name) && hash(from) !== hash(canonical.get(name))) conflicts.push(`${old[0]}/${name}: personalizado e gerido`);
       else local.set(name, from);

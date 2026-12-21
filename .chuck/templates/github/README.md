@@ -5,7 +5,7 @@ Estes templates são usados pelo comando `node .chuck/tools/chuck-toolkit.mjs gi
 - `dependency-review.yml`: opt-in; disponível em repos públicos e em privados com GitHub Code Security/Advanced Security aplicável.
 - `release-check.yml`: opt-in; valida a tag contra `VERSION`, mas não publica artefactos.
 
-O baseline `chuck-runtime.yml`, o CI da stack e `dependabot.yml` são gerados dinamicamente porque dependem do conteúdo real do projeto.
+O `dependabot.yml` é gerado dinamicamente porque depende do conteúdo real do projeto. O baseline `chuck-runtime.yml` e o CI da stack só se geram com `--actions`.
 
 O gerador devolve também `recommendedRulesetChecks` para facilitar a configuração de rulesets sem assumir que a API/organização está disponível no ambiente local.
 

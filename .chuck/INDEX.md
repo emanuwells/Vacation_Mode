@@ -12,7 +12,7 @@ Consulta apenas a linha aplicável. Por defeito: um workflow e até duas skills 
 | Simplificação/código morto | workflow da tarefa | `code-simplification` + domínio |
 | Refactor/migração | `.chuck/workflows/20-safe-refactor.md` | `safe-refactor` + domínio |
 | Revisão | `.chuck/workflows/40-quality-review.md` | `code-review`; Codex CLI externo (opt-in) por `review` |
-| Colaboração entre agentes (Codex e Claude Code) | `.chuck/policies/COLLABORATION_PROFILES.md` | `collab`; perfil `direct` por defeito |
+| Colaboração entre agentes (Codex e Claude Code) | `.chuck/policies/COLLABORATION_PROFILES.md` | `collab`; perfil automático segundo complexidade e risco |
 | Release/handoff | `.chuck/workflows/50-release-handoff.md` | `docs-maintainer`, `quality-gate-runner` |
 | Conhecimento durável | `.chuck/workflows/05-knowledge-ingest.md` | `knowledge-graph-maintainer` |
 | Lint do conhecimento | `.chuck/workflows/45-knowledge-lint.md` | `knowledge-graph-maintainer` |
@@ -35,7 +35,7 @@ Consulta apenas a linha aplicável. Por defeito: um workflow e até duas skills 
 | Incidente/degradação produção | `.chuck/workflows/30-bugfix.md` | `production-incident-diagnostics` + domínio |
 | Power BI/Power Query | workflow da tarefa | `powerquery-powerbi` |
 | API/dados públicos | workflow da tarefa | `api-contract-guardian`, `public-data-metadata` |
-| Documentação/prosa | workflow da tarefa | `humanizer`, `stop-the-slop`; `ponytail` apenas para redundância |
+| Documentação/prosa | workflow da tarefa | `code-simplification` (referência de escrita) |
 | Higiene invisível de ficheiros alterados | fecho universal | `.chuck/policies/OUTPUT_HYGIENE_POLICY.md` + `chuck-finalize.mjs` automaticamente |
 | Limpeza adicional de AI marks autorizada | workflow da tarefa | `remove-ai-marks` explicitamente |
 | Pesquisa estrutural ampla | workflow da tarefa | `graphify`, se instalado |

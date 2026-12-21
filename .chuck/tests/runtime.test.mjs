@@ -35,8 +35,9 @@ test('runtime tem as capacidades declaradas no manifest', () => {
   assert.equal(mds('.chuck/workflows'), manifest.counts.workflows);
 });
 
-test('raiz não contém entrypoints específicos de agentes', () => {
-  for (const relative of ['AGENTS.md','CLAUDE.md','GEMINI.md','.claude','.cursor','.codex','.gemini']) assert.equal(fs.existsSync(relative), false, relative);
+test('raiz contém apenas entrypoints gerados para o contrato canónico', () => {
+  for (const relative of ['CLAUDE.md','GEMINI.md','.cursor','.codex','.gemini']) assert.equal(fs.existsSync(relative), false, relative);
+  if (fs.existsSync('AGENTS.md')) assert.match(fs.readFileSync('AGENTS.md', 'utf8'), /\.chuck\/AGENTS.md/);
 });
 
 test('router mantém orçamento reduzido e routing por fase', () => {
@@ -92,14 +93,14 @@ test('configure prepara marketplace e invoca Claude CLI', { skip: process.platfo
   assert.ok(fs.existsSync(path.join(marketplace,'plugins','chuck-runtime','hooks','hooks.json')));
   const calls=fs.readFileSync(log,'utf8');
   assert.match(calls,/plugin validate/); assert.match(calls,/plugin marketplace add/); assert.match(calls,/plugin install chuck-runtime@chuck-ai/);
-  assert.ok(fs.existsSync(path.join(home,'.claude','skills','wells','SKILL.md')));
+  assert.ok(fs.existsSync(path.join(home,'.claude','skills','chuck','SKILL.md')));
 });
 
 test('output profile ativa escrita pelo prompt e pelo ficheiro', () => {
   const script=path.join(root,'.chuck/adapters/claude/plugin/scripts/output-profile.mjs');
-  const tech=hook(script,root,{cwd:root,prompt:'corrige bug'}); assert.doesNotMatch(tech.stdout,/Humanizer/);
+  const tech=hook(script,root,{cwd:root,prompt:'corrige bug'}); assert.doesNotMatch(tech.stdout,/secção de escrita/);
   const prose=hook(script,root,{cwd:root,prompt:'corrige bug',hook_event_name:'PreToolUse',tool_name:'Edit',tool_input:{file_path:'docs/auth.md'}});
-  assert.match(prose.stdout,/Humanizer/); assert.match(prose.stdout,/Stop-the-Slop/);
+  assert.match(prose.stdout,/code-simplification/); assert.doesNotMatch(prose.stdout,/Humanizer|Stop-the-Slop|Ponytail/);
 });
 
 test('safety guard cobre Windows, Git e SQL destrutivos', () => {
@@ -152,9 +153,26 @@ test('refresh-template gera baseline toolkit-lock para projetos futuros', () => 
   assert.equal(result.status,0,result.stderr);
   const lock=JSON.parse(fs.readFileSync(path.join(template,'.chuck','toolkit-lock.json'),'utf8'));
   assert.equal(lock.version,manifest.version);
-  assert.equal(lock.files['.chuck/AGENTS.md'],hash(path.join(root,'.chuck','AGENTS.md')));
+  const generic=path.join(root,'.chuck','templates','AGENTS.project.md');
+  assert.equal(hash(path.join(template,'.chuck','AGENTS.md')),hash(generic));
+  assert.equal(lock.files['.chuck/AGENTS.md'],hash(generic));
   assert.equal(lock.files['.chuck/INDEX.md'],hash(path.join(root,'.chuck','INDEX.md')));
   assert.equal(lock.files['.chuck/manifest.json'],hash(path.join(root,'.chuck','manifest.json')));
+  const audit=run(['audit','--project',template]);
+  assert.equal(audit.status,0,audit.stderr);
+});
+
+test('refresh-template de distribuição exclui private local e restaura modelos com backup', () => {
+  const template = fixture();
+  const executor = path.join(template, '.chuck/adapters/claude/settings.executor.json');
+  fs.writeFileSync(executor, '{"private":true}');
+  const handoff = path.join(template, '.chuck/state/HANDOFF.md');
+  fs.writeFileSync(handoff, 'private operation');
+  const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(executor), false);
+  assert.equal(hash(handoff), hash(path.join(root, '.chuck/templates/runtime-defaults/state/HANDOFF.md')));
+  assert.ok(fs.existsSync(path.join(template, '.chuck-backups')));
 });
 
 test('migrate standalone é simulação por defeito', () => {
@@ -326,7 +344,12 @@ test('github generator deteta stack, fixa Actions a SHA e preserva workflows ext
   const custom = path.join(workflows, 'ci.yml');
   fs.writeFileSync(custom, 'name: Custom CI\non:\n  push:\njobs:\n  custom:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo custom\n');
 
-  const result = run(['github', '--project', project, '--apply', '--json']);
+  const semActions = JSON.parse(run(['github', '--project', project, '--apply', '--json']).stdout);
+  assert.deepEqual(semActions.plan.map(item => item.relative), ['.github/dependabot.yml']);
+  assert.deepEqual(semActions.recommendedRulesetChecks, []);
+  assert.equal(fs.existsSync(path.join(workflows, 'chuck-runtime.yml')), false);
+
+  const result = run(['github', '--project', project, '--actions', '--apply', '--json']);
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.stacks.node.manager, 'npm');
@@ -359,12 +382,12 @@ test('github generator fica em dry-run por defeito e CI sem dependências não i
     private: true,
     scripts: { test: 'echo ok' }
   }, null, 2));
-  const dry = run(['github', '--project', project, '--json']);
+  const dry = run(['github', '--actions', '--project', project, '--json']);
   assert.equal(dry.status, 0, dry.stderr);
   assert.equal(JSON.parse(dry.stdout).applied, false);
   assert.equal(fs.existsSync(path.join(project, '.github')), false);
 
-  const apply = run(['github', '--project', project, '--apply', '--json']);
+  const apply = run(['github', '--actions', '--project', project, '--apply', '--json']);
   assert.equal(apply.status, 0, apply.stderr);
   const ci = fs.readFileSync(path.join(project, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.doesNotMatch(ci, /Install dependencies/);
@@ -383,7 +406,7 @@ test('github generator cobre PHP fixado e .NET com Actions atuais SHA-pinned', (
   fs.writeFileSync(path.join(project, 'global.json'), JSON.stringify({ sdk: { version: '10.0.100', rollForward: 'latestPatch' } }, null, 2));
   fs.writeFileSync(path.join(project, 'Sample.sln'), 'Microsoft Visual Studio Solution File, Format Version 12.00\n');
 
-  const result = run(['github', '--project', project, '--apply', '--json']);
+  const result = run(['github', '--actions', '--project', project, '--apply', '--json']);
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.equal(report.stacks.php.version, '8.4.0');
@@ -403,7 +426,7 @@ test('github generator separa majors no Dependabot e executa Python no ambiente 
   fs.writeFileSync(path.join(uvProject, 'pyproject.toml'), '[project]\nname = "uv-fixture"\nversion = "0.1.0"\n[tool.ruff]\n');
   fs.writeFileSync(path.join(uvProject, 'uv.lock'), 'version = 1\n');
   fs.mkdirSync(path.join(uvProject, 'tests'), { recursive: true });
-  let result = run(['github', '--project', uvProject, '--apply', '--json']);
+  let result = run(['github', '--actions', '--project', uvProject, '--apply', '--json']);
   assert.equal(result.status, 0, result.stderr);
   let ci = fs.readFileSync(path.join(uvProject, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ci, /astral-sh\/setup-uv@[0-9a-f]{40}/i);
@@ -415,7 +438,7 @@ test('github generator separa majors no Dependabot e executa Python no ambiente 
   fs.writeFileSync(path.join(poetryProject, 'pyproject.toml'), '[tool.poetry]\nname = "poetry-fixture"\nversion = "0.1.0"\n[tool.mypy]\n');
   fs.writeFileSync(path.join(poetryProject, 'poetry.lock'), '');
   fs.mkdirSync(path.join(poetryProject, 'tests'), { recursive: true });
-  result = run(['github', '--project', poetryProject, '--apply', '--json']);
+  result = run(['github', '--actions', '--project', poetryProject, '--apply', '--json']);
   assert.equal(result.status, 0, result.stderr);
   ci = fs.readFileSync(path.join(poetryProject, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ci, /cache: 'poetry'/);
@@ -459,6 +482,26 @@ test('sync repõe runtime canónico alterado e preserva personalizações noutro
   assert.match(result.stdout,/CANDIDATO: \.chuck\/core\/ORCHESTRATOR\.md/);
   const backupBase=path.join(project,'.chuck-backups');
   assert.ok(fs.existsSync(backupBase));
+});
+
+test('sync mantém baseline de candidatos e configuração privada existente', () => {
+  const project = fixture();
+  const lockPath = path.join(project, '.chuck/toolkit-lock.json');
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  const relative = '.chuck/core/ORCHESTRATOR.md';
+  const executor = '.chuck/adapters/claude/settings.executor.json';
+  lock.files[relative] = 'previous-baseline';
+  if (!fs.existsSync(path.join(project, executor))) fs.writeFileSync(path.join(project, executor), '{"private":true}');
+  lock.files[executor] = hash(path.join(project, executor));
+  fs.appendFileSync(path.join(project, executor), '\n ');
+  fs.writeFileSync(lockPath, JSON.stringify(lock));
+  fs.appendFileSync(path.join(project, relative), '\nPersonalização local\n');
+  const before = hash(path.join(project, executor));
+  const result = run(['sync', '--project', project, '--apply']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(lockPath, 'utf8')).files[relative], 'previous-baseline');
+  assert.equal(hash(path.join(project, executor)), before);
+  assert.match(fs.readFileSync(path.join(project, relative), 'utf8'), /Personalização local/);
 });
 
 test('audit falha quando runtime canónico sofre drift após sync', () => {

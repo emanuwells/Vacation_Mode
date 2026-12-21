@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,23 @@ for (const legacy of ['.agents', '.wells']) test(`migra ${legacy}, preserva e re
     }
   }
   assert.equal(run(root, '--apply').status, 0);
+});
+test('atualiza extensions distribuídas e preserva as personalizadas', t => {
+  const root = fixture(t, '.agents');
+  const hook = 'extensions/hooks/safe-output-hygiene/handler.mjs';
+  const own = 'extensions/hooks/proprio/handler.mjs';
+  const files = { [hook]: "const tool = '.agents/tools/x.mjs';\n", 'knowledge/README.md': 'node .agents/tools/x.mjs\n', [own]: '// meu\n' };
+  const lock = {};
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, '.agents', name)), { recursive: true });
+    fs.writeFileSync(path.join(root, '.agents', name), text);
+    if (name !== own) lock[`.agents/${name}`] = createHash('sha256').update(text).digest('hex');
+  }
+  fs.writeFileSync(path.join(root, '.agents', 'toolkit-lock.json'), JSON.stringify({ files: lock }));
+  const result = run(root, '--apply');
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of [hook, 'knowledge/README.md']) assert.doesNotMatch(fs.readFileSync(path.join(root, '.chuck', name), 'utf8'), /\.agents\//);
+  assert.equal(fs.readFileSync(path.join(root, '.chuck', own), 'utf8'), '// meu\n');
 });
 test('deteta conflito de estado sem modificar a origem nem o destino', t => {
   const root = fixture(t, '.wells');
@@ -111,15 +129,37 @@ test('auditoria tolera apenas a conversão de fins de linha no contrato', t => {
   fs.appendFileSync(file, '\nconteúdo alterado\n');
   const changed = audit(); assert.notEqual(changed.status, 0); assert.match(changed.stderr, /CANÓNICO ALTERADO/);
 });
-test('distribuição offline usa apenas .chuck e estado genérico', t => {
+test('distribuição offline usa runtime, configuração Claude gerada e estado genérico', t => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'chuck-pack-test-'));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const destination = path.join(parent, 'distribuicao');
   const result = spawnSync(process.execPath, [tool, 'pack', destination, '--apply'], {encoding:'utf8'});
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fs.readdirSync(destination), ['.chuck']);
+  assert.deepEqual(fs.readdirSync(destination).sort(), ['.chuck', '.claude', '.gitignore', 'AGENTS.md']);
   const runtime = path.join(destination, '.chuck');
+  assert.equal(fs.existsSync(path.join(runtime, 'adapters/claude/settings.executor.json')), false);
+  assert.equal(fs.existsSync(path.join(runtime, 'history')), false);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(destination, '.claude/settings.json'), 'utf8')).permissions.deny.includes('Edit(/.chuck/**)'));
   assert.ok(fs.existsSync(path.join(runtime, 'manifest.json')));
   assert.equal(fs.readFileSync(path.join(runtime, 'state', 'TODO.md'), 'utf8'),
     fs.readFileSync(path.join(runtime, 'templates', 'runtime-defaults', 'state', 'TODO.md'), 'utf8'));
+});
+
+
+test('lista de distribuição exclui configurações e extensões privadas', async t => {
+  const { distributionFiles } = await import('../tools/lib/distribution.mjs');
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'chuck-private-test-'));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const files = ['manifest.json', 'templates/.env.example', 'state/HANDOFF.md',
+    'adapters/claude/settings.executor.json', 'adapters/claude/settings.local.json',
+    'extensions/hooks/private-hook/handler.mjs', 'extensions/hooks/safe-output-hygiene/handler.mjs',
+    'integrations/LOCK.json', 'cache/private.json', 'tools/.credentials.json'];
+  for (const relative of files) {
+    const target = path.join(parent, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'fixture');
+  }
+  assert.deepEqual(distributionFiles(parent).sort(), [
+    'extensions/hooks/safe-output-hygiene/handler.mjs', 'manifest.json', 'templates/.env.example'
+  ]);
 });

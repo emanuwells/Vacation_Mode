@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "default": "direct",
+  "default": "auto",
   "roles": {
     "planner": "codex",
     "implementer": "claude",
@@ -20,7 +20,7 @@
         "implement"
       ],
       "packet": false,
-      "summary": "Um Ãºnico agente implementa e testa. Sem pacote nem chamadas externas."
+      "summary": "Um único agente implementa e testa. Sem pacote nem chamadas externas."
     },
     "collaborative": {
       "steps": [
@@ -58,7 +58,7 @@
         "risk"
       ],
       "humanApproval": "operator-terminal",
-      "summary": "Controlos críticos locais; colaboração apenas com --collaborate explícito."
+      "summary": "Controlos críticos locais; colaboração autorizada quando a complexidade justificar."
     }
   }
 }

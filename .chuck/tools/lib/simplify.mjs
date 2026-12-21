@@ -34,9 +34,35 @@ export function parseFindings(tool, output, project) {
   return findings;
 }
 
+export function scanUI(project, directory) {
+  const findings = [];
+  function visit(file) {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      for (const entry of fs.readdirSync(file)) {
+        if (entry.startsWith('.') || ['node_modules', 'dist', 'build', 'vendor', 'coverage'].includes(entry)) continue;
+        visit(path.join(file, entry));
+      }
+      return;
+    }
+    if (!stat.isFile() || stat.size > 1024 * 1024 || !/\.(?:html?|css|scss|tsx|jsx|vue|svelte)$/i.test(file)) return;
+    const source = fs.readFileSync(file, 'utf8');
+    const candidates = [
+      { pattern: /<meta\b(?=[^>]*\bname\s*=\s*['"]viewport['"])[^>]*\b(?:user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0+)?(?=[\s,'"]))[^>]*>/gi, category: 'viewport-zoom', evidence: 'Viewport limita expansão pelo utilizador.', recommendation: 'Confirma zoom e remova restrições desnecessárias.' },
+      { pattern: /\boutline\s*:\s*(?:none|0)(?:\s*!important)?\s*(?=[;}])/gi, category: 'focus-candidate', evidence: 'Regra remove outline.', recommendation: 'Confirma um indicador de foco alternativo visível no teclado.' }
+    ];
+    for (const rule of candidates) for (const match of source.matchAll(rule.pattern)) {
+      findings.push({ ...finding(project, file, source.slice(0, match.index).split('\n').length, rule.category, rule.evidence), recommendation: rule.recommendation });
+    }
+  }
+  visit(directory);
+  return findings;
+}
+
 export function simplifyCommand(project, args) {
-  if (args._?.[0] !== 'scan' || !['ruff', 'vulture', 'knip'].includes(args.tool)) {
-    throw new Error('Usa simplify scan --tool ruff|vulture|knip [--path pasta] [--python executável] [--report].');
+  if (args._?.[0] !== 'scan' || !['ruff', 'vulture', 'knip', 'ui'].includes(args.tool)) {
+    throw new Error('Usa simplify scan --tool ruff|vulture|knip|ui [--path pasta] [--python executável] [--report].');
   }
   const tool = args.tool;
   const target = args.path || '.';
@@ -46,6 +72,8 @@ export function simplifyCommand(project, args) {
   if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Caminho fora do projeto.');
   let executable = args.python || 'python';
   let command;
+  let findings;
+  if (tool === 'ui') findings = scanUI(project, real);
   if (tool === 'ruff') command = ['-m', 'ruff', 'check', '--select', 'F401,F841', '--output-format', 'json', '--no-cache', target];
   if (tool === 'vulture') command = ['-m', 'vulture', target, '--min-confidence', '80'];
   if (tool === 'knip') {
@@ -56,11 +84,13 @@ export function simplifyCommand(project, args) {
     const script = typeof entry === 'string' ? entry : entry.knip;
     command = [path.join(path.dirname(manifest), script), '--reporter', 'json'];
   }
-  const result = spawnSync(executable, command, { cwd: project, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
-  const allowed = tool === 'vulture' ? [0, 3] : [0, 1];
-  if (result.error || !allowed.includes(result.status)) throw new Error(`${tool}: execução incompleta ou ferramenta indisponível (${result.error?.code || result.status}).`);
-  if (tool !== 'vulture' && !result.stdout.trim()) throw new Error(`${tool}: não devolveu resultados estruturados; confirma dependências e configuração.`);
-  const findings = parseFindings(tool, result.stdout, project);
+  if (tool !== 'ui') {
+    const result = spawnSync(executable, command, { cwd: project, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
+    const allowed = tool === 'vulture' ? [0, 3] : [0, 1];
+    if (result.error || !allowed.includes(result.status)) throw new Error(`${tool}: execução incompleta ou ferramenta indisponível (${result.error?.code || result.status}).`);
+    if (tool !== 'vulture' && !result.stdout.trim()) throw new Error(`${tool}: não devolveu resultados estruturados; confirma dependências e configuração.`);
+    findings = parseFindings(tool, result.stdout, project);
+  }
   let report;
   if (args.report) {
     const directory = path.join(project, '.chuck', 'cache', 'simplify');

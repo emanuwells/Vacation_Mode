@@ -1,7 +1,7 @@
 {
   "name": "chuck-runtime",
-  "description": "Integra routing, output profiles, segurança, knowledge graph, higiene determinística e hooks Chuck no Claude Code sem ficheiros específicos no projeto.",
-  "version": "2.2.0",
+  "description": "Integra routing, output profiles, segurança, knowledge graph, higiene determinística e hooks Chuck no Claude Code.",
+  "version": "2.3.0",
   "author": {
     "name": "Emanuel Ferreira",
     "url": "https://github.com/emanuwells"

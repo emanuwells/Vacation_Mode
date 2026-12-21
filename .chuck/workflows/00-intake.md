@@ -2,7 +2,7 @@
 
 Usar em tarefas médias, altas ou críticas quando o âmbito não está já claro.
 
-1. Confirmar objetivo, critérios de aceitação e fora de escopo.
+1. Executar context doctor nos projetos envolvidos e confirmar objetivo, critérios de aceitação e fora de escopo.
 2. Ler apenas a secção necessária de `PROJECT_CONTEXT.md` quando faltar contexto.
 3. Consultar `COMMANDS.md` apenas imediatamente antes de executar um comando.
 4. Ler TODO/HANDOFF apenas ao continuar trabalho; LESSONS apenas perante risco de repetição.

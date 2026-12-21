@@ -17,6 +17,6 @@ Segue o routing progressivo definido nesse ficheiro: não carregues antecipadame
 - Se não houver alterações para rever, usa uma referência Git explicitamente conhecida; não inventes um `--base`. Se Codex falhar, comunica o erro/limitação e não substituas por revisão Claude rotulada como Codex.
 - Não executes revisão em cada edição; apenas no final ou depois de correções significativas. Não chames simultaneamente CLI e MCP para rever o mesmo diff.
 
-Sem pedido explícito de Codex, aplica apenas a revisão adaptativa normal; nunca invoques um fornecedor externo sem consentimento. Não carregues o protocolo em tarefas triviais.
+Sem pedido explícito de Codex, segue o routing automático e o orçamento de colaboração pré-autorizado do operador. Reutiliza o coordenador e o trabalho válido do agente atual. Não carregues o protocolo em tarefas triviais.
 
 Tarefa: $ARGUMENTS

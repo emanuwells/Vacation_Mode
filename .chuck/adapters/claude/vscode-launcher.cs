@@ -19,10 +19,24 @@ internal static class ChuckClaude
         DirectoryInfo adapter = Directory.GetParent(launcherDir);
         string root = adapter.Parent.Parent.Parent.FullName;
         var forwarded = new List<string>();
-        if (String.Equals(Directory.GetCurrentDirectory(), root, StringComparison.OrdinalIgnoreCase))
+        string current = Path.GetFullPath(Directory.GetCurrentDirectory());
+        if (String.Equals(current, root, StringComparison.OrdinalIgnoreCase) ||
+            current.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
+            for (int i = 1; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg == "--settings" || arg.StartsWith("--settings=") ||
+                    arg == "--setting-sources" || arg.StartsWith("--setting-sources=") ||
+                    arg == "--dangerously-skip-permissions" || arg == "--allow-dangerously-skip-permissions" ||
+                    arg == "bypassPermissions" || arg == "--permission-mode=bypassPermissions")
+                {
+                    Console.Error.WriteLine("Chuck: argumento incompatível com as proteções do lançador.");
+                    return 2;
+                }
+            }
             forwarded.Add("--settings");
-            forwarded.Add(Path.Combine(adapter.FullName, "settings.json"));
+            forwarded.Add(Path.Combine(adapter.FullName, Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git")) ? "settings.json" : "settings.executor.json"));
             forwarded.Add("--append-system-prompt-file");
             forwarded.Add(Path.Combine(root, ".chuck", "AGENTS.md"));
         }

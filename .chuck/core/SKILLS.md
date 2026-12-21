@@ -12,7 +12,7 @@ carregadas por defeito.
 | `bugfix-diagnostics` | Diagnostica bugs e regressões com evidência, causa raiz, correção mínima e teste de regressão. Usar quando existe comportamento incorreto; não usar para features novas. |
 | `cicd-pipeline-guardian` | Cria ou altera pipelines CI/CD, critérios, artefactos, segredos e deploy. Usar para workflows de integração/entrega; não ativar em código comum. |
 | `claude-memory-strategy` | Gere memória no Claude sem duplicação: usa o grafo Chuck por defeito e ativa claude-mem apenas em perfil experimental isolado. |
-| `code-simplification` | Simplificação e candidatos a código morto com análise e validação de contratos. |
+| `code-simplification` | Simplificação de código, testes, documentação, interfaces, dados, infraestrutura e agentes com evidência. |
 | `database-diagnostics` | Diagnóstico de bases e planos com consultas de leitura proporcionais. |
 | `code-review` | Revê alterações com foco em bugs reais, regressões, segurança, testes e conformidade, reportando apenas problemas acionáveis e sustentados por evidência. |
 | `codeburn-observability` | Mede consumo e padrões de sessões de agentes com CodeBurn sem alterar o routing; usar para auditorias periódicas de tokens e custo. |

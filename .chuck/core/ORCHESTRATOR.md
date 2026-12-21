@@ -21,7 +21,7 @@ workflows. Seleciona-os depois de classificar a tarefa.
 ## Decisão de routing
 
 1. Classifica: feature, bug, refactor, docs, dados/pipeline, operações/incidente, GitHub/CI, segurança ou revisão.
-2. Classifica risco: baixo, médio, alto ou crítico.
+2. Classifica risco (baixo, médio, alto ou crítico) e complexidade (simples ou complexa) independentemente. Confirma ambiente e intenção; usa `collab route` se precisares de resolver o perfil. Consultas e diagnósticos ficam diretos, salvo os controlos operacionais aplicáveis.
 3. Escolhe um workflow primário em `.chuck/INDEX.md`.
 4. Escolhe até duas skills por fase; adiciona outra apenas com motivo explícito e noutra fase sempre que possível.
 5. Se depender de API/library externa variável, confirma a versão local e ativa `context7-current-docs` apenas para a dúvida concreta.

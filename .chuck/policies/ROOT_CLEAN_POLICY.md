@@ -13,8 +13,10 @@ produto. A fonte Chuck versionada vive integralmente em `.chuck/`.
 
 ## Não criado pelo Toolkit
 
-- `AGENTS.md`, `CLAUDE.md` ou `GEMINI.md` na raiz
-- `.claude/`, `.codex/`, `.cursor/` ou `.gemini/` no projeto
+- `CLAUDE.md` ou `GEMINI.md` na raiz
+- `.codex/`, `.cursor/` ou `.gemini/` no projeto
+
+O ponteiro `AGENTS.md` e a configuração `.claude/settings.json` são gerados pelo Chuck para o arranque direto, a partir do contrato e adaptador canónicos. Preserva as personalizações e mantém configurações privadas fora da distribuição.
 
 Configurações nativas preexistentes de uma ferramenta não são apagadas
 automaticamente: são preservadas e comunicadas durante a migração.

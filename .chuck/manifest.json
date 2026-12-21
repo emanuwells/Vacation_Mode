@@ -1,8 +1,8 @@
 {
   "name": "Chuck Agent Runtime",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "entrypoint": ".chuck/AGENTS.md",
-  "prompt": "Lê .chuck/AGENTS.md e <tarefa>.",
+  "prompt": "Chuck, [tarefa]",
   "counts": {
     "skills": 61,
     "roles": 11,
@@ -64,7 +64,10 @@
     }
   },
   "canonicalRuntime": ".chuck/AGENTS.md",
-  "nativeEntrypoints": {},
+  "nativeEntrypoints": {
+    "codex": "AGENTS.md",
+    "claude": ".claude/settings.json"
+  },
   "universalSkillsPath": ".chuck/skills",
   "claudeAdapter": {
     "plugin": ".chuck/adapters/claude/plugin",
@@ -82,11 +85,10 @@
   "outputProfiles": {
     "automatic": [
       "headroom",
-      "ponytail"
+      "code-simplification"
     ],
     "prose": [
-      "humanizer",
-      "stop-the-slop"
+      "code-simplification"
     ]
   },
   "modelRouting": {

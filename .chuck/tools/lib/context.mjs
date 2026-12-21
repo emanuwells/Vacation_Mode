@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 
 const CACHE = '.chuck/cache/context';
 const EXT = new Set(['.md', '.mdx', '.txt', '.json', '.yml', '.yaml']);
@@ -33,7 +34,44 @@ export function contextCommand(project, args) {
   const action = args._?.[0] || 'doctor';
   if (!['doctor', 'read'].includes(action)) die('Usa context doctor|read.');
   if (action === 'doctor') {
-    console.log(JSON.stringify({ reading: 'explicit-only', cache: 'opt-in', cacheRoot: CACHE, defaultMaxApproxTokens: 1200, maxFileBytes: 2097152, exactTokenizer: false }, null, 2)); return;
+    const git = args => spawnSync('git', args, { cwd: project, encoding: 'utf8' });
+    const status = git(['status', '--porcelain']);
+    const head = git(['rev-parse', 'HEAD']);
+    const upstream = git(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']);
+    const manifests = ['package.json', 'pyproject.toml', 'requirements.txt', 'composer.json', 'go.mod', 'Cargo.toml', 'frontend/package.json', 'dashboard/requirements.txt'].filter(file => fs.existsSync(path.join(project, file)));
+    const readVersion = file => {
+      try { return JSON.parse(fs.readFileSync(path.join(project, file), 'utf8')).version; }
+      catch { return null; }
+    };
+    let contractMatchesLock = null;
+    try {
+      const lock = JSON.parse(fs.readFileSync(path.join(project, '.chuck/toolkit-lock.json'), 'utf8'));
+      const contract = fs.readFileSync(path.join(project, '.chuck/AGENTS.md'), 'utf8');
+      const normalized = contract.replace(/\r\n/g, '\n');
+      contractMatchesLock = [contract, normalized, normalized.replace(/\n/g, '\r\n')].some(text => digest(text) === lock.files['.chuck/AGENTS.md']);
+    } catch { /* Missing or invalid metadata is reported as unknown. */ }
+    const dependencies = {};
+    for (const [pattern, command, flags] of [
+      [/package\.json$/, 'npm', ['--version']],
+      [/(?:pyproject\.toml|requirements\.txt)$/, 'python', ['--version']],
+      [/composer\.json$/, 'php', ['--version']],
+      [/go\.mod$/, 'go', ['version']],
+      [/Cargo\.toml$/, 'cargo', ['--version']]
+    ]) {
+      if (!manifests.some(file => pattern.test(file))) continue;
+      const options = { cwd: project, encoding: 'utf8', timeout: 5000 };
+      const result = process.platform === 'win32' && command === 'npm'
+        ? spawnSync('cmd.exe', ['/d', '/c', 'npm --version'], options)
+        : spawnSync(command, flags, options);
+      dependencies[command] = result.status === 0 ? result.stdout.trim().split(/\r?\n/)[0] : 'unavailable';
+    }
+    console.log(JSON.stringify({
+      reading: 'explicit-only', cache: 'opt-in', cacheRoot: CACHE, defaultMaxApproxTokens: 1200, maxFileBytes: 2097152, exactTokenizer: false,
+      project, checkedAt: new Date().toISOString(), git: { head: head.status === 0 ? head.stdout.trim() : null, dirty: status.status === 0 ? Boolean(status.stdout.trim()) : null, divergence: upstream.status === 0 ? upstream.stdout.trim() : null },
+      runtime: { node: process.version, manifest: readVersion('.chuck/manifest.json'), lock: readVersion('.chuck/toolkit-lock.json'), contractMatchesLock },
+      context: ['PROJECT_CONTEXT.md', 'COMMANDS.md', '.chuck/state/HANDOFF.md'].filter(file => fs.existsSync(path.join(project, file))),
+      manifests, dependencies
+    }, null, 2)); return;
   }
   const { relative, file } = resolveDocument(project, args.file);
   const maxTokens = boundedNumber(args['max-tokens'], 1200, 64, 4000);

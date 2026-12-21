@@ -15,4 +15,4 @@ Fonte única Chuck, independente de IDE e fornecedor.
 - `adapters/`: integrações opcionais, incluindo plugin pessoal Claude Code.
 - `tools/`: CLI, validador, Headroom e módulos do grafo.
 
-Prompt universal: `Lê .chuck/AGENTS.md e <tarefa>.`.
+Prompt universal: `Chuck, [tarefa]`.

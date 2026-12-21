@@ -328,8 +328,9 @@ function planFiles(project, stacks, args) {
   const retiredMirror = '.github/workflows/mirror.yml';
   const retiredMirrorText = readText(project, retiredMirror);
   if (retiredMirrorText.startsWith(`${GENERATED} mirror`)) files.push({ relative: retiredMirror, retire: true });
-  if (stacks.chuck) files.push({ relative: '.github/workflows/chuck-runtime.yml', content: generateChuckWorkflow() });
-  const ci = generateCi(stacks);
+  // Os minutos do GitHub Actions são pagos em repositórios privados: os workflows são pedidos com --actions.
+  if (args.actions && stacks.chuck) files.push({ relative: '.github/workflows/chuck-runtime.yml', content: generateChuckWorkflow() });
+  const ci = args.actions ? generateCi(stacks) : null;
   if (ci) files.push({ relative: '.github/workflows/ci.yml', content: ci });
   files.push({ relative: '.github/dependabot.yml', content: generateDependabot(stacks) });
   if (args['dependency-review']) files.push({ relative: '.github/workflows/dependency-review.yml', content: template(project, 'dependency-review.yml') });
@@ -421,11 +422,13 @@ export function githubCommand(project, args, doApply) {
   if (doApply) applyPlan(project, plan);
   const workflowAudit = auditWorkflows(project);
   const recommendedRulesetChecks = [];
-  if (stacks.chuck) recommendedRulesetChecks.push('Chuck Runtime / runtime');
-  if (stacks.node) recommendedRulesetChecks.push('CI / Node');
-  if (stacks.python) recommendedRulesetChecks.push('CI / Python');
-  if (stacks.php) recommendedRulesetChecks.push('CI / PHP / Composer');
-  if (stacks.dotnet) recommendedRulesetChecks.push('CI / .NET');
+  if (args.actions) {
+    if (stacks.chuck) recommendedRulesetChecks.push('Chuck Runtime / runtime');
+    if (stacks.node) recommendedRulesetChecks.push('CI / Node');
+    if (stacks.python) recommendedRulesetChecks.push('CI / Python');
+    if (stacks.php) recommendedRulesetChecks.push('CI / PHP / Composer');
+    if (stacks.dotnet) recommendedRulesetChecks.push('CI / .NET');
+  } else warnings.push('Workflows de CI não são gerados: usa --actions se quiseres GitHub Actions (minutos pagos em repositórios privados).');
   if (args['dependency-review']) recommendedRulesetChecks.push('Dependency Review / dependency-review');
   const report = {
     ok: workflowAudit.issues.length === 0,

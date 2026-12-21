@@ -1,20 +1,13 @@
 # Claude Code
 
-`settings.json` tem as permissões e os hooks deste repositório. Só é carregado por `./bin/chuck claude`, `./bin/chuck plan`, pelo lançador do VS Code (`vscode-launcher.cs`, preparado com `python scripts/setup_agents.py --vscode`) ou com `claude --settings .chuck/adapters/claude/settings.json`. Um `claude` arrancado diretamente não o lê.
-
-`collab run --execute` carrega o `settings.json` em cada chamada ao Claude.
-
-Há ainda dois componentes pessoais, instalados uma vez:
-
-1. `plugin/`: hooks e subagentes nativos;
-2. `user-skills/`: comandos curtos e manuais, como `/chuck`.
+O adaptador canónico reúne permissões e hooks. `./bin/chuck claude`, `./bin/chuck plan`, o lançador VS Code e o coordenador carregam-no diretamente. Para arrancar com `claude` no checkout, o sync materializa a configuração local; para ativar um checkout existente, usa uma vez:
 
 ```bash
-node .chuck/tools/chuck-toolkit.mjs configure --agent claude --apply
+node .chuck/tools/chuck-toolkit.mjs collab activate --project .
 ```
 
-O projeto não necessita de `CLAUDE.md` nem `.claude/`. O plugin deteta
-`.chuck/AGENTS.md`, os comandos carregam o router sob pedido e os guards funcionam
-sem chamadas adicionais ao modelo.
+A configuração local conserva as regras e hooks existentes, acrescenta os controlos canónicos e faz backup antes de editar. O hook SessionStart aponta para o contrato Chuck sem carregar todas as skills. As configurações locais do operador não fazem parte da distribuição.
 
-Modelo/provider: seguir `.chuck/core/MODEL_ROUTING.md`; o adapter não fixa modelos concretos.
+O executor sem Git do servidor utiliza o adaptador restritivo próprio, com sandbox obrigatória e código protegido contra escrita. Em Windows nativo, a sandbox de Bash do Claude não está disponível. O coordenador mantém as ferramentas de edição limitadas e os testes exigem a sandbox da sessão atual ou isolamento compatível. Os lançadores e o arranque direto pressupõem as permissões e políticas da instalação.
+
+`collab run --execute` carrega o adaptador de desenvolvimento em cada chamada ao Claude. O plugin e os comandos pessoais continuam opcionais.

@@ -74,6 +74,19 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.chuck/adapters/claude/plugin/scripts/session-start.mjs\"",
+            "shell": "bash",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

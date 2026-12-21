@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.2.0
+ * Chuck runtime 2.3.0
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.
@@ -15,11 +15,12 @@ import { knowledgeCommand, auditKnowledge } from './lib/knowledge.mjs';
 import { integrationsCommand, auditIntegrations } from './lib/integrations.mjs';
 import { githubCommand } from './lib/github.mjs';
 import { reviewCommand } from './lib/review.mjs';
-import { collabCommand } from './lib/collab.mjs';
+import { collabCommand, activateEntrypoints } from './lib/collab.mjs';
 import { efficiencyCommand } from './lib/efficiency.mjs';
 import { simplifyCommand } from './lib/simplify.mjs';
 import { contextCommand } from './lib/context.mjs';
 import { reaCommand } from './lib/rea.mjs';
+import { distributable, distributionFiles } from './lib/distribution.mjs';
 
 const TOOL_FILE = fileURLToPath(import.meta.url);
 const TOOLKIT_ROOT = path.resolve(path.dirname(TOOL_FILE), '..', '..');
@@ -43,18 +44,9 @@ const STATE_FILES = new Set([
 
 const ROOT_AGENT_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'];
 const PROVIDER_ROOTS = ['.claude', '.codex', '.cursor', '.gemini'];
-const MANAGED_EXCLUDES = [
-  '.chuck/state/',
-  '.chuck/knowledge/',
-  '.chuck/adapters/claude/.local/',
-  '.chuck/migration/',
-  '.chuck/cache/',
-  '.chuck/state/collab/',
-  '.chuck/state/efficiency/',
-  '.chuck/toolkit-lock.json'
-];
 const RETIRED_MANAGED_FILES = [
-  '.chuck/templates/github/mirror.yml'
+  '.chuck/templates/github/mirror.yml',
+  '.chuck/adapters/claude/settings.executor.json'
 ];
 const IMMUTABLE_RUNTIME_FILES = new Set(RUNTIME_MANIFEST.immutableRuntimeFiles || [
   '.chuck/AGENTS.md',
@@ -194,15 +186,20 @@ function upsertBlock(target, block) {
 
 /** Devolve os ficheiros Chuck geridos dentro de `.chuck/`. */
 function managedFiles() {
-  return walk(path.join(TOOLKIT_ROOT, '.chuck'))
-    .map(file => path.relative(TOOLKIT_ROOT, file).replaceAll('\\', '/'))
-    .filter(relative => !MANAGED_EXCLUDES.some(exclude => relative === exclude || relative.startsWith(exclude)));
+  return distributionFiles(path.join(TOOLKIT_ROOT, '.chuck')).map(relative => '.chuck/' + relative);
 }
 
 /** Constrói o lock determinístico do runtime distribuído. */
-function runtimeLockFromToolkit() {
+// O contrato do toolkit tem regras próprias; os outros projetos recebem o genérico.
+function sourceFor(relative, destination) {
+  const generic = path.join(TOOLKIT_ROOT, '.chuck', 'templates', 'AGENTS.project.md');
+  return relative === '.chuck/AGENTS.md' && path.resolve(destination) !== path.resolve(TOOLKIT_ROOT) && fs.existsSync(generic)
+    ? generic : path.join(TOOLKIT_ROOT, relative);
+}
+
+function runtimeLockFromToolkit(destination) {
   const files = {};
-  for (const relative of managedFiles()) files[relative] = hash(path.join(TOOLKIT_ROOT, relative));
+  for (const relative of managedFiles()) files[relative] = hash(sourceFor(relative, destination));
   return { version: VERSION, files };
 }
 
@@ -215,7 +212,7 @@ function runGit(project, args) {
 function assertSyncGitPreflight(project) {
   if (!fs.existsSync(path.join(project, '.git'))) return;
   const status = runGit(project, ['status', '--porcelain']);
-  if (status.error?.code === 'ENOENT') return;
+  if (status.error?.code === 'ENOENT') throw new Error('Git indisponível para verificar o sync.');
   if (status.status !== 0) throw new Error(`Não foi possível validar Git antes do sync: ${status.stderr || status.stdout}`);
   if (String(status.stdout || '').trim()) {
     throw new Error('sync --apply requer working tree limpo. Faz commit/stash do trabalho do projeto e Pull antes de atualizar o runtime Chuck.');
@@ -247,15 +244,12 @@ function planApply(project, mode, template) {
   const newLock = { version: VERSION, files: {} };
 
   for (const relative of managedFiles()) {
-    const generic = path.join(TOOLKIT_ROOT, '.chuck', 'templates', 'AGENTS.project.md');
-    // O contrato do toolkit tem regras próprias; os outros projetos recebem o genérico.
-    const source = relative === '.chuck/AGENTS.md' && path.resolve(project) !== path.resolve(TOOLKIT_ROOT) && fs.existsSync(generic)
-      ? generic : path.join(TOOLKIT_ROOT, relative);
+    const source = sourceFor(relative, project);
     const target = path.join(project, relative);
     const sourceHash = hash(source);
     newLock.files[relative] = sourceHash;
 
-    if ((STATE_FILES.has(relative) || /^\.chuck\/(?:state|knowledge|extensions)\//.test(relative)) && fs.existsSync(target)) {
+    if ((STATE_FILES.has(relative) || /^\.chuck\/(?:state|knowledge)\//.test(relative)) && fs.existsSync(target)) {
       actions.push({ type: 'preserve-state', relative, source, target });
       continue;
     }
@@ -282,7 +276,10 @@ function planApply(project, mode, template) {
 
   for (const relative of RETIRED_MANAGED_FILES) {
     const target = path.join(project, relative);
-    if (fs.existsSync(target) && oldLock.files?.[relative] === hash(target)) actions.push({ type: 'retire', relative, target });
+    if (!fs.existsSync(target)) continue;
+    if (relative.endsWith('settings.executor.json') && path.resolve(project) === path.resolve(TOOLKIT_ROOT)) continue;
+    if (matchesHash(target, oldLock.files?.[relative])) actions.push({ type: 'retire', relative, target });
+    else if (relative.endsWith('settings.executor.json')) actions.push({ type: 'private-local', relative, target });
   }
 
   const defaults = path.join(TOOLKIT_ROOT, '.chuck', 'templates', 'runtime-defaults');
@@ -307,7 +304,9 @@ function printPlan(title, actions) {
     'create-root': 'CRIAR RAIZ',
     'preserve-root': 'PRESERVAR RAIZ',
     retire: 'REMOVER OBSOLETO',
-    'write-lock': 'GERAR LOCK'
+    'write-lock': 'GERAR LOCK',
+    'exclude-private': 'EXCLUIR DA DISTRIBUIÇÃO (COM BACKUP)',
+    'private-local': 'CONFIGURAÇÃO PRIVADA LOCAL — REVER ANTES DE PUBLICAR'
   };
   console.log(`\n${title}\n`);
   const counts = {};
@@ -321,6 +320,7 @@ function printPlan(title, actions) {
 /** Executa um plano apply/sync. */
 function executeApply(project, mode, template) {
   const id = stamp();
+  const previous = readLock(project);
   const candidateRoot = path.join(project, '.chuck', 'migration', 'candidates', id);
   const { actions, newLock } = planApply(project, mode, template);
 
@@ -329,6 +329,8 @@ function executeApply(project, mode, template) {
       if (action.type === 'update' || action.type === 'refresh-canonical') backup(project, action.relative, id);
       copy(action.source, action.target);
     } else if (action.type === 'candidate') {
+      if (previous.files?.[action.relative]) newLock.files[action.relative] = previous.files[action.relative];
+      else delete newLock.files[action.relative];
       copy(action.source, path.join(candidateRoot, action.relative));
     } else if (action.type === 'retire') {
       backup(project, action.relative, id);
@@ -342,6 +344,7 @@ function executeApply(project, mode, template) {
     `${JSON.stringify(newLock, null, 2)}\n`,
     'utf8'
   );
+  activateEntrypoints(project, '.chuck', path.resolve(project) !== path.resolve(TOOLKIT_ROOT) || fs.existsSync(path.join(project, '.git')));
   printPlan('ALTERAÇÕES APLICADAS', actions);
   console.log(`\nBackup: ${backupRoot(project, id)}`);
   console.log('Revê as alterações na branch antes do merge.');
@@ -574,21 +577,121 @@ function audit(project) {
   console.log(JSON.stringify({ ok: true, version: VERSION, counts, agentsWords, warnings }, null, 2));
 }
 
+/** Prepara os dois destinos a partir do mesmo pacote genérico e enumera consumidores locais. */
+function prepareDistribution(changedOnly = false) {
+  const sourceLock = runtimeLockFromToolkit(TOOLKIT_ROOT);
+  const previous = readLock(TOOLKIT_ROOT);
+  if (changedOnly && sourceLock.version === previous.version &&
+      Object.keys(sourceLock.files).length === Object.keys(previous.files || {}).length &&
+      Object.keys(sourceLock.files).every(file => matchesHash(path.join(TOOLKIT_ROOT, file), previous.files?.[file]))) return;
+  const local = path.join(TOOLKIT_ROOT, '.local', 'distributions');
+  const lock = runtimeLockFromToolkit(path.join(local, 'generic'));
+  const digest = crypto.createHash('sha256').update(JSON.stringify(lock)).digest('hex').slice(0, 12);
+  ensure(local);
+  for (const name of ['Chuck_AI_Toolkit', 'Chuck_Project_Template']) {
+    const destination = path.join(local, name + '-' + VERSION + '-' + digest);
+    if (!fs.existsSync(destination)) {
+      const result = spawnSync(process.execPath, [path.join(TOOLKIT_ROOT, '.chuck/tools/chuck-layout.mjs'), 'pack', destination, '--apply'], { encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(result.error?.message || result.stderr || 'Falha ao preparar distribuição');
+    }
+    const packaged = readLock(destination);
+    if (packaged.version !== lock.version || Object.keys(packaged.files || {}).length !== Object.keys(lock.files).length ||
+        !Object.entries(lock.files).every(([relative, expected]) => packaged.files[relative] === expected &&
+          fs.existsSync(path.join(destination, relative)) && matchesHash(path.join(destination, relative), expected))) {
+      throw new Error('Conteúdo da distribuição divergente: ' + destination);
+    }
+    const result = spawnSync(process.execPath, [TOOL_FILE, 'audit', '--project', destination], { encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(result.error?.message || result.stderr || 'Distribuição inválida');
+    const scanner = path.join(TOOLKIT_ROOT, 'scripts', 'check_publish.py');
+    if (fs.existsSync(scanner)) {
+      let scan = spawnSync('python', [scanner, '--root', destination], { encoding: 'utf8' });
+      if (scan.error?.code === 'ENOENT') scan = spawnSync('python3', [scanner, '--root', destination], { encoding: 'utf8' });
+      if (scan.status !== 0) throw new Error(scan.error?.message || scan.stdout || scan.stderr || 'Scanner de publicação indisponível');
+    }
+    console.log(destination);
+  }
+  const common = runGit(TOOLKIT_ROOT, ['rev-parse', '--git-common-dir']);
+  const checkout = common.status === 0 ? path.dirname(path.resolve(TOOLKIT_ROOT, common.stdout.trim())) : TOOLKIT_ROOT;
+  const repositories = path.resolve(process.env.CHUCK_REPOS_PATH || path.dirname(checkout));
+  const projects = new Map();
+  // Prefer existing isolated distribution checkouts to potentially divergent working copies.
+  for (const directory of [repositories, path.join(local, 'checkouts')]) {
+    if (!fs.existsSync(directory)) continue;
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const project = path.join(directory, entry.name);
+      if (entry.isDirectory() && project !== checkout && project !== TOOLKIT_ROOT &&
+          fs.existsSync(path.join(project, '.git'))) projects.set(entry.name, project);
+    }
+  }
+  const consumers = [];
+  for (const [name, project] of projects) {
+    if (['Chuck_AI_Toolkit', 'Chuck_Project_Template'].includes(name)) continue;
+    if (!fs.existsSync(path.join(project, '.chuck/manifest.json'))) {
+      if (['.agents', '.wells'].some(name => fs.existsSync(path.join(project, name)))) {
+        consumers.push({ project: name, status: 'legacy', reason: 'Confirmar upstream antes de migrar' });
+      }
+      continue;
+    }
+    try {
+      const plan = planApply(project, 'sync', null);
+      const changes = plan.actions.filter(action => !['keep', 'preserve-state'].includes(action.type))
+        .map(({ type, relative }) => ({ type, relative }));
+      let gitReady = true;
+      try { assertSyncGitPreflight(project); } catch { gitReady = false; }
+      consumers.push({ project: name, gitReady, changes });
+    } catch (error) {
+      consumers.push({ project: name, status: 'pending', reason: error.code || 'inspection failed' });
+    }
+  }
+  fs.writeFileSync(path.join(local, 'consumers-' + VERSION + '-' + digest + '.json'), JSON.stringify(consumers, null, 2) + '\n');
+  console.log('Planos de consumidores locais: ' + consumers.length);
+  fs.writeFileSync(path.join(TOOLKIT_ROOT, '.chuck/toolkit-lock.json'), JSON.stringify(sourceLock, null, 2) + '\n');
+}
+
 /** Atualiza a cópia do runtime no Project Template. */
-function refreshTemplate(template, doApply) {
+function refreshTemplate(template, doApply, forDistribution = false) {
   if (!template) throw new Error('Indica --template.');
+  const origin = runGit(template, ['config', '--get', 'remote.origin.url']);
+  forDistribution ||= origin.status === 0 && /(?:[/:])(?:Chuck_AI_Toolkit|Chuck_Project_Template)(?:\.git)?$/i.test(origin.stdout.trim());
   const actions = [];
+  const previous = readLock(template);
+  const id = stamp();
   for (const relative of managedFiles()) {
-    const source = path.join(TOOLKIT_ROOT, relative);
+    const source = sourceFor(relative, template);
     const target = path.join(template, relative);
-    const preserve = (STATE_FILES.has(relative) || /^\.chuck\/(?:state|knowledge|extensions)\//.test(relative)) && fs.existsSync(target);
-    actions.push({ type: preserve ? 'preserve-state' : fs.existsSync(target) ? 'update' : 'create', relative, source, target });
+    const preserve = (STATE_FILES.has(relative) || /^\.chuck\/(?:state|knowledge)\//.test(relative)) && fs.existsSync(target);
+    let type = 'create';
+    if (preserve) type = 'preserve-state';
+    else if (fs.existsSync(target)) {
+      if (matchesHash(target, hash(source))) type = 'keep';
+      else if (matchesHash(target, previous.files?.[relative] || '')) type = 'update';
+      else type = 'candidate';
+    }
+    actions.push({ type, relative, source, target });
   }
   for (const relative of RETIRED_MANAGED_FILES) {
-    if (fs.existsSync(path.join(template, relative))) actions.push({ type: 'remove-retired', relative });
+    const target = path.join(template, relative);
+    if (!fs.existsSync(target)) continue;
+    if (relative.endsWith('settings.executor.json')) actions.push({ type: forDistribution ? 'exclude-private' : 'private-local', relative });
+    else if (matchesHash(target, previous.files?.[relative])) actions.push({ type: 'remove-retired', relative });
   }
-  for (const relative of ROOT_AGENT_FILES) {
-    if (fs.existsSync(path.join(template, relative))) actions.push({ type: 'remove-root-agent', relative });
+  const defaults = path.join(TOOLKIT_ROOT, '.chuck', 'templates', 'runtime-defaults');
+  const genericDefaults = new Set();
+  for (const source of walk(defaults)) {
+    const relative = '.chuck/' + path.relative(defaults, source).split(path.sep).join('/');
+    genericDefaults.add(relative);
+    const target = path.join(template, relative);
+    const type = !fs.existsSync(target) ? 'create' : forDistribution && !matchesHash(target, hash(source)) ? 'update' : 'preserve-state';
+    actions.push({ type, relative, source, target });
+  }
+  if (forDistribution) {
+    for (const file of walk(path.join(template, '.chuck'))) {
+      const relative = path.relative(template, file).split(path.sep).join('/');
+      if (!distributable(relative) && !genericDefaults.has(relative) &&
+          relative !== '.chuck/toolkit-lock.json' && !actions.some(action => action.relative === relative)) {
+        actions.push({ type: 'exclude-private', relative });
+      }
+    }
   }
   actions.push({ type: 'write-lock', relative: '.chuck/toolkit-lock.json' });
   printPlan('SYNC DO TEMPLATE', actions);
@@ -596,15 +699,30 @@ function refreshTemplate(template, doApply) {
     console.log('\nPara aplicar, repete com --apply.');
     return;
   }
+  assertSyncGitPreflight(template);
+  const candidateRoot = path.join(template, '.chuck', 'migration', 'candidates', id);
   for (const action of actions) {
-    if (action.type === 'preserve-state') continue;
-    if (action.type === 'remove-root-agent' || action.type === 'remove-retired') fs.rmSync(path.join(template, action.relative), { recursive: true, force: true });
+    if (['preserve-state', 'keep', 'private-local'].includes(action.type)) continue;
+    if (action.type === 'candidate') { copy(action.source, path.join(candidateRoot, action.relative)); continue; }
+    if (action.type === 'exclude-private' || action.type === 'remove-retired') {
+      backup(template, action.relative, id);
+      fs.unlinkSync(path.join(template, action.relative));
+    }
     else if (action.type === 'write-lock') {
       const lockTarget = path.join(template, action.relative);
       ensure(path.dirname(lockTarget));
-      fs.writeFileSync(lockTarget, `${JSON.stringify(runtimeLockFromToolkit(), null, 2)}\n`, 'utf8');
-    } else copy(action.source, action.target);
+      const lock = runtimeLockFromToolkit(template);
+      for (const candidate of actions.filter(item => item.type === 'candidate' || (item.type === 'preserve-state' && item.relative.startsWith('.chuck/extensions/')))) {
+        if (previous.files?.[candidate.relative]) lock.files[candidate.relative] = previous.files[candidate.relative];
+        else delete lock.files[candidate.relative];
+      }
+      fs.writeFileSync(lockTarget, `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
+    } else {
+      if (action.type === 'update') backup(template, action.relative, id);
+      copy(action.source, action.target);
+    }
   }
+  activateEntrypoints(template, '.chuck', true);
   console.log('\nTemplate atualizado. A versão da aplicação no ficheiro raiz VERSION foi preservada.');
 }
 
@@ -805,8 +923,9 @@ function main() {
 
   if (command === 'configure') return configure(args, Boolean(args.apply));
   if (command === 'refresh-template') {
+    if (args.prepare) return prepareDistribution(Boolean(args.changed));
     if (typeof args.template !== 'string') throw new Error('Indica --template explicitamente.');
-    return refreshTemplate(path.resolve(args.template), Boolean(args.apply));
+    return refreshTemplate(path.resolve(args.template), Boolean(args.apply), Boolean(args.distribution));
   }
 
   const project = args.project ? path.resolve(args.project) : null;

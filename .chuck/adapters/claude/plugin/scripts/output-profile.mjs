@@ -48,7 +48,7 @@ if (codexRequested && !input.tool_name) {
   rules.push('Chuck: Codex foi pedido explicitamente. Depois de implementar e testar, executa review plan e review run --project . --execute --required na raiz Git; valida findings, corrige e repete no máximo uma vez. Não aceites simulação ou falha como revisão concluída.');
 }
 if (writing) {
-  rules.push('Para a prosa deste turno, aplica Humanizer e Stop-the-Slop numa única passagem: linguagem natural, específica e profissional, preservando factos, nomes, números, referências e terminologia técnica. Ponytail remove apenas redundância.');
+  rules.push('Para a prosa deste turno, aplica a secção de escrita de code-simplification numa única passagem: linguagem natural, específica e profissional, preservando factos, nomes, números, referências e terminologia técnica.');
 }
 
 process.stdout.write(JSON.stringify({
