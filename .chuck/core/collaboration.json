@@ -58,7 +58,7 @@
         "risk"
       ],
       "humanApproval": "operator-terminal",
-      "summary": "Controlos críticos locais; colaboração autorizada quando a complexidade justificar."
+      "summary": "Controlos críticos locais e revisão independente obrigatória."
     }
   }
 }

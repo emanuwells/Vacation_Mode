@@ -316,11 +316,15 @@ test('config de projeto não passa o teto de rondas nem aceita perfis ou agentes
 });
 
 
-test('critical sem colaboração mantém agente único', t => {
+test('critical exige sempre revisor distinto, mesmo num pedido simples ou sem orçamento', t => {
   const project = makeProject(t);
-  const r = collab(project, ['start', '--profile', 'critical', '--objective', 'x']);
+  const simple = ['start', '--id', 'P1', '--objective', 'x', '--intent', 'bugfix', '--complexity', 'simple', '--environment', 'production'];
+  assert.match(collab(project, simple).stderr, /exige --contract/);
+  assert.equal(collab(project, ['profile', '--budget', '0']).status, 0);
+  const r = collab(project, [...simple, '--contract', 'CHUCK-1', '--risk', 'high']);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.json.packet, false);
+  assert.equal(r.json.profile, 'critical');
+  assert.equal(r.json.state, 'planning');
 });
 
 test('implementador simulado altera a fixture; falhas contam e permitem retoma', t => {
@@ -356,6 +360,7 @@ test('routing considera risco operacional e complexidade separadamente', t => {
     ['consultation', 'simple', 'local', 'direct'], ['diagnosis', 'complex', 'local', 'direct'],
     ['bugfix', 'simple', 'local', 'direct'], ['feature', 'complex', 'local', 'collaborative'],
     ['frontend', 'complex', 'local', 'collaborative'], ['database', 'simple', 'local', 'direct'],
+    ['feature', 'medium', 'local', 'collaborative'], ['diagnosis', 'medium', 'local', 'direct'],
     ['bugfix', 'simple', 'production', 'critical'], ['deploy', 'simple', 'local', 'critical']]) {
     const r = collab(project, ['route', '--intent', intent, '--complexity', complexity, '--environment', environment]);
     assert.equal(r.json.profile, expected, r.stderr);
@@ -364,7 +369,10 @@ test('routing considera risco operacional e complexidade separadamente', t => {
   assert.equal(risk.json.operatorApproval, true);
   assert.equal(risk.json.profile, 'critical');
   assert.equal(collab(project, ['profile', '--budget', '0']).status, 0);
-  assert.equal(collab(project, ['route', '--intent', 'feature', '--complexity', 'complex']).json.profile, 'direct');
+  // Sem orçamento, a revisão não é dispensada: o perfil mantém-se e o pacote fica por verificar.
+  const broke = collab(project, ['route', '--intent', 'feature', '--complexity', 'medium']).json;
+  assert.deepEqual([broke.profile, broke.maxExternalCalls], ['collaborative', 0]);
+  assert.equal(collab(project, ['start', '--id', 'SEM', '--objective', 'x', '--complexity', 'medium']).json.profile, 'collaborative');
   assert.equal(collab(project, ['profile', '--budget', '8']).status, 1);
 });
 
@@ -381,6 +389,19 @@ test('erro material de severidade baixa bloqueia a conclusão', t => {
   const review = findings(project, [], 'criteria.json');
   fs.writeFileSync(review, JSON.stringify({ summary: 'incompleto', criteriaEvaluated: true, unmetCriteria: ['Falta requisito'], findings: [] }));
   assert.equal(collab(project, ['record', '--id', 'MAT', '--step', 'verify', '--file', review]).json.state, 'reworking');
+});
+
+test('complexidade média reutiliza o plano, regista skills reais e exige revisão', t => {
+  const project = makeProject(t);
+  fs.mkdirSync(path.join(project, '.chuck/skills/safe-refactor'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.chuck/skills/safe-refactor/SKILL.md'), '---\nname: safe-refactor\n---\n');
+  collab(project, ['start', '--id', 'MED', '--objective', 'x', '--complexity', 'medium']);
+  assert.equal(collab(project, ['record', '--id', 'MED', '--step', 'plan', '--plan', 'plano existente']).json.externalCalls, '0/7');
+  edit(project, 'ok');
+  assert.match(collab(project, ['record', '--id', 'MED', '--step', 'implement', '--skills', 'inventada']).stderr, /Skill desconhecida/);
+  const r = collab(project, ['record', '--id', 'MED', '--step', 'implement', '--skills', 'safe-refactor']);
+  assert.equal(r.json.state, 'verifying', r.stderr);
+  assert.match(r.json.next.prompt, /Skills declaradas/);
 });
 
 test('ativação Claude local preserva deny e hooks', t => {

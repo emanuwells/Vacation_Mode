@@ -133,19 +133,99 @@ function validateResponse(value) {
   }
   return value;
 }
-function binary() { return process.env.CHUCK_CODEX_BIN || 'codex'; }
+let discovered;
+// Sem indicação, a revisão usa o mesmo Codex que a colaboração: o mais recente instalado.
+function binary() { return process.env.CHUCK_CODEX_BIN || (discovered ||= newest('codex', [])?.command) || null; }
+
+const inside = (file, root) => {
+  const relative = path.relative(root, file);
+  // `..tools` é uma pasta de dentro; só `..` sozinho ou seguido de separador sai da raiz.
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+};
+
+const real = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+
+/** Só pastas absolutas: um nome solto (ou o `where.exe`) procuraria primeiro na pasta atual, que é código do projeto. */
+function onPath(names) {
+  return (process.env.PATH || process.env.Path || '').split(path.delimiter)
+    .filter(directory => path.isAbsolute(directory))
+    .flatMap(directory => names.map(name => path.join(directory, name)));
+}
+
+const protectedRoots = new Set();
+/** A pasta indicada por --project também é código do projeto, mesmo quando se corre de fora. */
+export function protectRoot(directory) { protectedRoots.add(path.resolve(directory)); discovered = undefined; }
+
+// A pasta atual só é um projeto se não contiver a pasta pessoal; a indicada por --project conta sempre.
+const projectRoots = () => [
+  ...[process.cwd()].map(real).filter(root => !inside(real(os.homedir()), root)),
+  ...[...protectedRoots].map(real)
+];
+const fromProject = file => projectRoots().some(root => inside(real(file), root));
+
+/** Um script com `env` resolveria o interpretador no projeto: saem as pastas dele e as relativas. */
+export function safePath(value) {
+  return String(value || '').split(path.delimiter)
+    .filter(directory => path.isAbsolute(directory) && !fromProject(directory))
+    .join(path.delimiter);
+}
+
+export function candidates(name) {
+  if (process.env[`CHUCK_${name.toUpperCase()}_BIN`]) return [process.env[`CHUCK_${name.toUpperCase()}_BIN`]];
+  const home = os.homedir();
+  const windows = process.platform === 'win32';
+  const found = onPath(!windows ? [name] : name === 'codex' ? [`${name}.exe`, `${name}.cmd`] : [`${name}.exe`]);
+  if (windows) {
+    found.push(path.join(home, '.local', 'bin', `${name}.exe`));
+    if (process.env.LOCALAPPDATA) found.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', `${name}.exe`));
+  }
+  if (name === 'codex') {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+    const platform = process.platform === 'win32' ? 'windows' : process.platform;
+    for (const extensions of [path.join(home, '.vscode', 'extensions'), path.join(home, '.vscode-server', 'extensions')]) {
+      if (!fs.existsSync(extensions)) continue;
+      for (const entry of fs.readdirSync(extensions).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) {
+        if (entry.startsWith('openai.chatgpt-')) found.push(path.join(extensions, entry, 'bin', `${platform}-${arch}`, process.platform === 'win32' ? 'codex.exe' : 'codex'));
+      }
+    }
+  }
+  found.push(path.join(home, '.local', 'bin', name), path.join(home, '.npm-global', 'bin', name));
+  // Executáveis dentro do projeto nunca se sondam. Uma raiz que contenha a pasta pessoal não é um projeto.
+  return [...new Set(found)].filter(file => fs.existsSync(file) && !fromProject(file));
+}
+
+export function tryRun(name, command, args, diagnostics) {
+  try {
+    const invocation = name === 'codex' || /\.(?:mjs|js|cjs)$/i.test(command) ? resolveCodexInvocation(command) : { binary: command, prefix: [] };
+    // Uma sondagem não precisa da pasta do projeto nem das credenciais de outros fornecedores.
+    const result = spawnSync(invocation.binary, [...invocation.prefix, ...args], { encoding: 'utf8', timeout: 15000, cwd: os.homedir(), env: probeEnvironment() });
+    if (!result.error && result.status === 0) return { invocation, command, output: `${result.stdout}\n${result.stderr}` };
+    if (result.error) diagnostics.push(result.error.code);
+  } catch { /* tenta o seguinte */ }
+  return null;
+}
+
+const release = text => (String(text).match(/\d+\.\d+\.\d+/)?.[0] || '0.0.0');
+
+/** Entre vários Codex instalados (PATH e extensão do editor), usa o mais recente: um antigo deixa de falar com o serviço. */
+export function newest(name, diagnostics) {
+  const found = candidates(name).map(command => tryRun(name, command, ['--version'], diagnostics)).filter(Boolean);
+  return found.sort((a, b) => release(b.output).localeCompare(release(a.output), undefined, { numeric: true }))[0] || null;
+}
+
 // Evita shell:true e injeção por cmd.exe no Windows com instalações npm (.cmd).
 export function resolveCodexInvocation(command = binary(), platform = process.platform) {
+  if (!command) throw new Error('Codex CLI ausente.');
   if (/\.(?:cjs|mjs|js)$/i.test(command)) return { binary: process.execPath, prefix: [command] };
   if (platform === 'win32') {
     let shim = command;
     if (command.toLowerCase() === 'codex' || command.toLowerCase() === 'codex.cmd') {
-      const where = spawnSync('where.exe', ['codex.cmd'], { encoding: 'utf8', timeout: 4000 });
-      if (where.status === 0) shim = where.stdout.split(/\r?\n/).find(x => x.toLowerCase().endsWith('codex.cmd')) || command;
+      shim = onPath(['codex.cmd']).find(file => fs.existsSync(file) && !fromProject(file)) || command;
     }
     if (/\.(?:cmd|bat)$/i.test(shim)) {
       const entry = path.join(path.dirname(shim), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
       if (!fs.existsSync(entry)) throw new Error('Shim Codex .cmd sem script npm disponível. Instala a CLI oficial ou indica CHUCK_CODEX_BIN para um executável nativo.');
+      if (!process.env.CHUCK_CODEX_BIN && fromProject(entry)) throw new Error('O script do Codex aponta para dentro do projeto.');
       return { binary: process.execPath, prefix: [entry] };
     }
   }
@@ -157,9 +237,15 @@ function callCodex(args, options) {
 }
 function available() {
   let result;
-  try { result = callCodex(['--version'], { encoding: 'utf8', timeout: 8000 }); }
+  try { result = callCodex(['--version'], { encoding: 'utf8', timeout: 8000, cwd: os.homedir(), env: probeEnvironment() }); }
   catch { return { installed: false, version: null }; }
   return { installed: !result.error && result.status === 0, version: result.status === 0 ? result.stdout.trim() : null };
+}
+/** Perguntar a versão ou a ajuda não precisa de rede nem de credenciais. */
+export function probeEnvironment() {
+  const env = codexEnvironment();
+  for (const key of Object.keys(env)) if (/api_key|token|secret|proxy|base_url/i.test(key)) delete env[key];
+  return env;
 }
 export function codexEnvironment() {
   // Menor superfície de exposição: Codex recebe apenas variáveis para execução,
@@ -174,6 +260,7 @@ export function codexEnvironment() {
   ];
   const env = { CI: '1' };
   for (const key of allowed) if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of ['PATH', 'Path']) if (env[key] !== undefined) env[key] = safePath(env[key]);
   return env;
 }
 function requestedModel(args) {
@@ -219,6 +306,7 @@ function runCodex(project, changed, base, timeout, model) {
 }
 
 export function reviewCommand(project, args) {
+  protectRoot(project);
   const action = args._?.[0] || 'plan';
   if (!['plan', 'doctor', 'run'].includes(action)) throw new Error('Usa review plan|doctor|run.');
   if (action === 'doctor') {

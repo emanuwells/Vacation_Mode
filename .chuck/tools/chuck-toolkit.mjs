@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.3.2
+ * Chuck runtime 2.4.0
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.
@@ -411,6 +411,40 @@ function rebuildSkillsInventory(project) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+/** A tabela de seleção só pode apontar para skills e MCPs que existem; skills sem rota são avisadas. */
+function auditRouting(project) {
+  const issues = [];
+  const warnings = [];
+  const file = path.join(project, '.chuck', 'skills', 'routing.json');
+  if (!fs.existsSync(file)) return { issues, warnings };
+  let rules;
+  let known;
+  try {
+    rules = JSON.parse(fs.readFileSync(file, 'utf8')).rules;
+    known = new Set(JSON.parse(fs.readFileSync(path.join(project, '.chuck', 'integrations', 'registry.json'), 'utf8')).integrations.filter(item => String(item.kind).includes('mcp')).map(item => item.id));
+    if (!Array.isArray(rules)) throw new Error('sem lista de regras');
+  } catch (error) {
+    return { issues: [`ROUTING INVÁLIDO: ${error.message}`], warnings };
+  }
+  const routed = new Set();
+  const texts = value => value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string'));
+  for (const [position, rule] of rules.entries()) {
+    if (typeof rule?.id !== 'string' || !rule.id || !['words', 'skills', 'domains', 'intents', 'mcps'].every(key => texts(rule[key]))) {
+      issues.push(`ROUTING: regra ${position + 1} mal formada (id e listas de texto)`);
+      continue;
+    }
+    for (const name of rule.skills || []) {
+      routed.add(name);
+      if (!fs.existsSync(path.join(project, '.chuck', 'skills', name, 'SKILL.md'))) issues.push(`ROUTING: skill inexistente ${name} (${rule.id})`);
+    }
+    for (const name of rule.mcps || []) if (!known.has(name)) issues.push(`ROUTING: MCP fora do catálogo ${name} (${rule.id})`);
+  }
+  const orphans = fs.readdirSync(path.join(project, '.chuck', 'skills'), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !routed.has(entry.name)).map(entry => entry.name);
+  if (orphans.length) warnings.push(`ROUTING: skills sem rota: ${orphans.join(', ')}`);
+  return { issues, warnings };
+}
+
 /** Audita estrutura, versões, referências, skills e adaptador Claude. */
 function audit(project) {
   const required = [
@@ -514,6 +548,10 @@ function audit(project) {
       }
     }
   }
+
+  const routing = auditRouting(project);
+  issues.push(...routing.issues);
+  warnings.push(...routing.warnings);
 
   const pluginValidation = spawnSync(process.execPath, [path.join(project, '.chuck', 'tools', 'validate-claude-plugin.mjs'), path.join(project, '.chuck', 'adapters', 'claude', 'plugin')], { encoding: 'utf8' });
   if (pluginValidation.status !== 0) issues.push(`PLUGIN CLAUDE INVÁLIDO: ${pluginValidation.error?.message || pluginValidation.stderr || pluginValidation.stdout}`);
@@ -990,11 +1028,34 @@ function configure(args, doApply) {
   console.log('Reinicia/recarrega os plugins do agente para aplicar a configuração.');
 }
 
+/** Memória e grafo (Python). Os argumentos seguem como vieram; só --project passa para a frente. */
+function graphCommand(argv) {
+  const rest = [...argv];
+  const at = rest.indexOf('--project');
+  const project = at >= 0 ? path.resolve(rest.splice(at, 2)[1] || '') : null;
+  if (!project || !fs.existsSync(project)) throw new Error('Projeto inválido ou não indicado com --project.');
+  // Fora do projeto: um ambiente virtual na árvore faz falhar o scanner de publicação.
+  const venv = path.join(process.env.CHUCK_GRAPH_VENV || path.join(os.homedir(), '.chuck', 'graph-venv'), ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+  // `setup` cria o ambiente com o Python do sistema; o resto prefere o ambiente próprio.
+  const own = rest[0] !== 'setup' && fs.existsSync(venv) ? [venv] : [];
+  const candidates = process.env.CHUCK_GRAPH_PYTHON ? [process.env.CHUCK_GRAPH_PYTHON] : [...own, ...(process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'])];
+  const script = path.join(TOOLKIT_ROOT, '.chuck', 'tools', 'graph', 'cli.py');
+  for (const python of candidates) {
+    const child = spawnSync(python, ['-B', script, '--project', project, ...rest], { stdio: 'inherit' });
+    if (child.error?.code === 'ENOENT') continue;
+    if (child.error) throw child.error;
+    process.exitCode = child.status ?? 1;
+    return;
+  }
+  throw new Error('Python indisponível: memória e grafo não correm (modo degradado). Segue com collab.');
+}
+
 /** Entrada principal. */
 function main() {
   const [command, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
 
+  if (command === 'graph') return graphCommand(rest);
   if (command === 'configure') return configure(args, Boolean(args.apply));
   if (command === 'refresh-template') {
     if (args.status) return distributionStatus(args);
@@ -1035,7 +1096,7 @@ function main() {
   if (command === 'add') return addExtension(project, args, Boolean(args.apply));
   if (command === 'enable') return setExtensionState(project, args, true, Boolean(args.apply));
   if (command === 'disable') return setExtensionState(project, args, false, Boolean(args.apply));
-  throw new Error('Usa configure, apply, sync, migrate, audit, knowledge, integrations, github, review, collab, efficiency, simplify, context, rea, add, enable, disable ou refresh-template.');
+  throw new Error('Usa configure, apply, sync, migrate, audit, knowledge, integrations, github, review, collab, graph, efficiency, simplify, context, rea, add, enable, disable ou refresh-template.');
 }
 
 try {

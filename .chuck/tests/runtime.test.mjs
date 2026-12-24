@@ -877,3 +877,84 @@ test('hook existente reforça Codex só para pedido afirmativo, sem overhead nor
   assert.doesNotMatch(no.stdout,/review run --project/);
   assert.doesNotMatch(negative.stdout,/review run --project/);
 });
+
+function fakeCodex(directory, version) {
+  fs.mkdirSync(directory, { recursive: true });
+  if (process.platform !== 'win32') return fs.writeFileSync(path.join(directory, 'codex'), `#!/bin/sh\necho codex-cli ${version}\n`, { mode: 0o755 });
+  const entry = path.join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, `console.log('codex-cli ${version}');`);
+  fs.writeFileSync(path.join(directory, 'codex.cmd'), '@echo off\r\n');
+}
+
+test('review sem CHUCK_CODEX_BIN usa o Codex mais recente e nunca um executável do projeto', () => {
+  const home = temp(); const older = temp(); const newer = temp(); const project = fixture();
+  fakeCodex(older, '0.1.0'); fakeCodex(newer, '998.0.0'); fakeCodex(project, '999.0.0');
+  const env = { ...process.env, CHUCK_CODEX_BIN: '', HOME: home, USERPROFILE: home, LOCALAPPDATA: home };
+  delete env.Path;
+  env.PATH = [project, older, newer, process.env.PATH || process.env.Path].join(path.delimiter);
+  const result = spawnSync(process.execPath, [tool, 'review', 'doctor', '--project', project], { cwd: project, encoding: 'utf8', env });
+  assert.match(result.stdout, /998\.0\.0/, result.stdout + result.stderr);
+  // O mesmo corrido de fora do projeto, que só é conhecido por --project.
+  const outside = spawnSync(process.execPath, [tool, 'review', 'doctor', '--project', project], { cwd: temp(), encoding: 'utf8', env });
+  assert.match(outside.stdout, /998\.0\.0/, outside.stdout + outside.stderr);
+});
+
+test('audit recusa um MCP que o catálogo classifica só como CLI', () => {
+  const project = fixture();
+  const file = path.join(project, '.chuck', 'skills', 'routing.json');
+  fs.writeFileSync(file, JSON.stringify({ rules: [{ id: 'x', words: ['x'], skills: [], mcps: ['ruff'] }] }));
+  const result = run(['audit', '--project', project]);
+  assert.match(result.stdout + result.stderr, /MCP fora do catálogo ruff/);
+});
+
+test('as sondagens de versão não recebem credenciais', async () => {
+  const { probeEnvironment } = await import('../tools/lib/review.mjs');
+  process.env.OPENAI_API_KEY = 'valor-de-teste';
+  try { assert.equal(probeEnvironment().OPENAI_API_KEY, undefined); } finally { delete process.env.OPENAI_API_KEY; }
+});
+
+test('collab recusa duas suites com o mesmo nome', () => {
+  const project = fixture();
+  for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm', 'base']]) {
+    assert.equal(spawnSync('git', args, { cwd: project }).status, 0);
+  }
+  const result = run(['collab', 'start', '--project', project, '--id', 'dup', '--objective', 'x', '--complexity', 'medium', '--test', 'unit=a', '--test', 'unit=b']);
+  assert.match(result.stdout + result.stderr, /Suite repetida/);
+});
+
+test('um executável do projeto não é candidato, nem em pasta começada por dois pontos nem com a pasta pessoal lá dentro', () => {
+  const project = fixture(); const home = path.join(project, 'casa'); const hidden = path.join(project, '..tools');
+  const older = temp();
+  fakeCodex(older, '0.1.0'); fakeCodex(hidden, '999.0.0'); fakeCodex(path.join(home, 'bin'), '999.0.0');
+  const env = { ...process.env, CHUCK_CODEX_BIN: '', HOME: home, USERPROFILE: home, LOCALAPPDATA: home };
+  delete env.Path;
+  env.PATH = [hidden, path.join(home, 'bin'), older, process.env.PATH || process.env.Path].join(path.delimiter);
+  const result = spawnSync(process.execPath, [tool, 'review', 'doctor', '--project', project], { cwd: temp(), encoding: 'utf8', env });
+  assert.doesNotMatch(result.stdout, /999\.0\.0/, result.stdout + result.stderr);
+});
+
+test('audit recusa uma regra de routing sem id', () => {
+  const project = fixture();
+  fs.writeFileSync(path.join(project, '.chuck', 'skills', 'routing.json'), JSON.stringify({ rules: [{ words: ['x'], skills: [] }] }));
+  const result = run(['audit', '--project', project]);
+  assert.match(result.stdout + result.stderr, /mal formada/);
+});
+
+test('sem nenhum Codex não há caminho de recurso, mesmo com a pasta pessoal dentro do projeto', () => {
+  const project = fixture(); const home = path.join(project, 'casa');
+  fs.mkdirSync(home, { recursive: true });
+  const env = { ...process.env, CHUCK_CODEX_BIN: '', HOME: home, USERPROFILE: home, LOCALAPPDATA: home };
+  delete env.Path;
+  env.PATH = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : temp();
+  const result = spawnSync(process.execPath, [tool, 'review', 'doctor', '--project', project], { cwd: temp(), encoding: 'utf8', env });
+  assert.equal(JSON.parse(result.stdout).installed, false, result.stdout + result.stderr);
+});
+
+test('o PATH entregue aos agentes não tem pastas do projeto nem relativas', async () => {
+  const { safePath, protectRoot } = await import('../tools/lib/review.mjs');
+  const project = temp(); const outside = temp();
+  protectRoot(project);
+  const value = [path.join(project, 'node_modules', '.bin'), 'relativa', '.', project, outside].join(path.delimiter);
+  assert.equal(safePath(value), outside);
+});

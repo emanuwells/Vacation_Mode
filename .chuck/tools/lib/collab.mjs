@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { resolveCodexInvocation, codexEnvironment, assertSafeAgentChanges } from './review.mjs';
+import { resolveCodexInvocation, codexEnvironment, assertSafeAgentChanges, candidates, tryRun, newest, protectRoot, safePath } from './review.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
@@ -148,10 +148,19 @@ export function promptFor(config, packet, project, runtimeDir) {
   } else if (packet.state === 'reworking') {
     const open = currentRound(packet)?.findings.filter(f => f.blocking).slice(0, 5).map(f => `${f.file}: ${f.message.slice(0, 80)}`).join('; ');
     text = `Lê ${file}. Papel: implementador, ronda ${packet.rounds.length}. Corrige só estes findings bloqueantes: ${open}. Repete só os testes afetados. ${rules}`;
-  } else if (packet.state === 'verifying') text = `Lê ${file}. Papel: verificador independente, só de leitura. Revê o diff Git face à base, todos os critérios e testes registados. Regista criteriaEvaluated e unmetCriteria; material=true para erros materiais, qualquer severidade. Devolve findings com ficheiro, linha e recomendação. ${rules}`;
+  } else if (packet.state === 'verifying') text = `Lê ${file}. Papel: verificador independente, só de leitura. Revê o diff Git face à base, todos os critérios e testes registados. Regista criteriaEvaluated e unmetCriteria; material=true para erros materiais, qualquer severidade. Skills declaradas sem trabalho correspondente vão para unmetCriteria. Devolve findings com ficheiro, linha e recomendação. ${rules}`;
   else text = `Pacote ${packet.id} em ${packet.state}. Sem passo seguinte automático.`;
   if (words(text).length > config.limits.promptWords) fail('Prompt acima do limite de palavras.');
   return text;
+}
+
+/** Só nomes que existem no catálogo: o verificador confronta-os com o trabalho feito. */
+function parseSkills(project, runtimeDir, value) {
+  const names = [...new Set(String(value || '').split(',').map(name => name.trim()).filter(Boolean))];
+  for (const name of names) {
+    if (!/^[a-z0-9-]{1,64}$/.test(name) || !fs.existsSync(path.join(project, runtimeDir, 'skills', name, 'SKILL.md'))) fail(`Skill desconhecida: ${name}.`);
+  }
+  return names;
 }
 
 function roleFor(config, packet) {
@@ -164,43 +173,16 @@ function roleFor(config, packet) {
 }
 
 // ---- adaptadores -----------------------------------------------------------------------------
-function candidates(name) {
-  if (process.env[`CHUCK_${name.toUpperCase()}_BIN`]) return [process.env[`CHUCK_${name.toUpperCase()}_BIN`]];
-  const found = [name];
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    for (const directory of (process.env.PATH || process.env.Path || '').split(path.delimiter)) {
-      if (directory) found.push(path.join(directory, `${name}.exe`));
-    }
-    const where = spawnSync('where.exe', [`${name}.exe`], { encoding: 'utf8', timeout: 4000 });
-    if (where.status === 0) found.push(...where.stdout.trim().split(/\r?\n/));
-    found.push(path.join(home, '.local', 'bin', `${name}.exe`));
-    if (process.env.LOCALAPPDATA) found.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', `${name}.exe`));
-  }
-  if (name === 'codex') {
-    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-    const platform = process.platform === 'win32' ? 'windows' : process.platform;
-    for (const extensions of [path.join(home, '.vscode', 'extensions'), path.join(home, '.vscode-server', 'extensions')]) {
-      if (!fs.existsSync(extensions)) continue;
-      for (const entry of fs.readdirSync(extensions).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) {
-        if (entry.startsWith('openai.chatgpt-')) found.push(path.join(extensions, entry, 'bin', `${platform}-${arch}`, process.platform === 'win32' ? 'codex.exe' : 'codex'));
-      }
-    }
-  }
-  found.push(path.join(home, '.local', 'bin', name), path.join(home, '.npm-global', 'bin', name));
-  return [...new Set(found)];
-}
-
+const selected = new Map();
 function probe(name, args, diagnostics = []) {
-  for (const command of candidates(name)) {
-    try {
-      const invocation = name === 'codex' || /\.(?:mjs|js|cjs)$/i.test(command) ? resolveCodexInvocation(command) : { binary: command, prefix: [] };
-      const result = spawnSync(invocation.binary, [...invocation.prefix, ...args], { encoding: 'utf8', timeout: 15000 });
-      if (!result.error && result.status === 0) return { invocation, output: `${result.stdout}\n${result.stderr}` };
-      if (result.error) diagnostics.push(result.error.code);
-    } catch { /* tenta o seguinte */ }
+  const key = `${name}|${process.env[`CHUCK_${name.toUpperCase()}_BIN`] || ''}|${process.env.PATH || process.env.Path || ''}`;
+  if (!selected.has(key)) {
+    const found = name === 'codex' ? newest(name, diagnostics) : candidates(name).reduce((hit, command) => hit || tryRun(name, command, ['--version'], diagnostics), null);
+    if (!found) return null;
+    selected.set(key, found);
   }
-  return null;
+  const chosen = selected.get(key);
+  return args[0] === '--version' ? chosen : tryRun(name, chosen.command, args, diagnostics);
 }
 
 export function doctor() {
@@ -227,12 +209,14 @@ function claudeEnvironment() {
   const keep = ['PATH', 'Path', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMPDIR', 'TMP', 'TEMP', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'LANG', 'LC_ALL', 'TERM', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR'];
   const env = { CI: '1' };
   for (const key of keep) if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of ['PATH', 'Path']) if (env[key] !== undefined) env[key] = safePath(env[key]);
   return env;
 }
 
 function failureReason(result) {
   const diagnostic = String(result.stderr || '') + String(result.stdout || '');
   if (result.error?.code === 'ETIMEDOUT') return 'timeout';
+  if (/unknown variant|failed to decode models|requires a newer version/i.test(diagnostic)) return `versão desatualizada do cliente; atualiza-o ou indica outro em CHUCK_CODEX_BIN`;
   if (/quota|rate limit|usage limit|insufficient credits|429/i.test(diagnostic)) return 'quota/limite';
   if (/unauthorized|authentication|login required|not logged in|please log in|not authenticated|invalid api key|401/i.test(diagnostic)) return 'autenticação';
   if (/sandbox|access.denied|permission denied/i.test(diagnostic)) return 'sandbox/permissão';
@@ -270,10 +254,9 @@ function start(project, runtimeDir, config, args) {
   if (args.profile && !config.profiles[args.profile]) fail(`Perfil desconhecido: ${args.profile}.`);
   const operational = selectProfile(args) === 'critical';
   const requested = args.profile || (args.complexity || args.intent || args.risk || args.environment || config.default === 'auto' ? selectProfile(args) : config.default);
-  const profile = operational ? 'critical' : config.limits.maxExternalCalls === 0 && !args.profile ? 'direct' : requested;
+  // Sem orçamento, o perfil mantém-se: a verificação fica pendente em vez de ser dispensada.
+  const profile = operational ? 'critical' : requested;
   if (!config.profiles[profile]) fail(`Perfil desconhecido: ${profile}. Usa ${Object.keys(config.profiles).join(', ')}.`);
-  const criticalCollaboration = args.collaborate || requested === 'collaborative' || (config.limits.maxExternalCalls > 0 && !args.profile && args.complexity === 'complex' && args.contract && args.risk && !['consultation', 'diagnosis'].includes(args.intent));
-  if (profile === 'critical' && !criticalCollaboration) return { profile, packet: false, operatorApproval: true, next: 'Executa localmente os controlos críticos existentes; usa colaboração autorizada quando a complexidade justificar.' };
   if (!config.profiles[profile].packet) return { profile, packet: false, next: 'implementa e testa; sem pacote nem chamadas externas.' };
   const file = packetFile(project, runtimeDir, args.id);
   if (fs.existsSync(file)) fail(`O pacote ${args.id} já existe; usa collab status.`);
@@ -298,7 +281,7 @@ function start(project, runtimeDir, config, args) {
 export function selectProfile(args) {
   if (args.risk === 'high' || args.risk === 'critical' || args.environment === 'production' || args.intent === 'deploy') return 'critical';
   if (args.intent === 'consultation' || args.intent === 'diagnosis') return 'direct';
-  return args.complexity === 'complex' ? 'collaborative' : 'direct';
+  return ['medium', 'complex'].includes(args.complexity) ? 'collaborative' : 'direct';
 }
 
 /** Materializa o adaptador canónico no local que Claude Code carrega ao arrancar diretamente. */
@@ -391,7 +374,8 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
     const last = packet.implemented[packet.implemented.length - 1];
     if (packet.state === 'reworking' && digest === packet.digest) fail('A árvore não mudou desde a verificação: não há retrabalho a verificar.');
     if (last && last.digest === digest) fail('A árvore não mudou desde a última implementação registada.');
-    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: String(args.note || '').slice(0, 400), at: new Date().toISOString() });
+    const skills = parseSkills(project, runtimeDir, args.skills);
+    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: String(args.note || '').slice(0, 400), ...(skills.length && { skills }), at: new Date().toISOString() });
     packet.digest = digest;
     packet.state = 'verifying';
     delete packet.testFailure;
@@ -453,6 +437,7 @@ function rework(packet, exhausted) {
 
 function parseSuites(value) {
   if (value === undefined) return [];
+  const seen = new Set();
   return [].concat(value).map(entry => {
     const at = typeof entry === 'string' ? entry.indexOf('=') : -1;
     const name = at > 0 ? entry.slice(0, at).trim() : '';
@@ -463,6 +448,9 @@ function parseSuites(value) {
       try { argv = JSON.parse(command); } catch { fail('Argumentos JSON inválidos em --test.'); }
       if (!Array.isArray(argv) || !argv.length || !argv.every(arg => typeof arg === 'string' && !arg.includes('\0'))) fail('O teste exige um array de argumentos.');
     }
+    // Os resultados identificam-se pelo nome: uma segunda suite homónima passaria sem correr.
+    if (seen.has(name)) fail(`Suite repetida em --test: ${name}.`);
+    seen.add(name);
     return { name, command, argv };
   });
 }
@@ -584,6 +572,7 @@ function withExecutionLock(project, runtimeDir, callback) {
 }
 
 export function collabCommand(project, args, runtimeDir) {
+  protectRoot(project);
   const action = args._?.[0] || 'doctor';
   if (action === 'doctor') { console.log(JSON.stringify(doctor(), null, 2)); return; }
   if (action === 'activate') { activateEntrypoints(project, runtimeDir); console.log('Entrypoints Codex e Claude locais ativados.'); return; }
@@ -591,8 +580,8 @@ export function collabCommand(project, args, runtimeDir) {
   if (action === 'route') {
     if (args.profile && !config.profiles[args.profile]) fail('Perfil desconhecido.');
     const detected = selectProfile(args);
-    const profile = detected === 'critical' ? 'critical' : args.profile || (config.limits.maxExternalCalls === 0 ? 'direct' : detected);
-    const collaborative = profile === 'collaborative' || (profile === 'critical' && (args.collaborate || args.profile === 'collaborative' || (!args.profile && args.complexity === 'complex' && !['consultation', 'diagnosis'].includes(args.intent))));
+    const profile = detected === 'critical' ? 'critical' : args.profile || detected;
+    const collaborative = profile === 'collaborative' || profile === 'critical';
     console.log(JSON.stringify({ profile, risk: args.risk || null, maxExternalCalls: collaborative ? config.limits.maxExternalCalls : 0, operatorApproval: profile === 'critical' }, null, 2));
     return;
   }
