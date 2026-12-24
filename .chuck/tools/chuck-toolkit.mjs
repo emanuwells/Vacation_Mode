@@ -144,8 +144,15 @@ function findTemplate(explicit) {
 
 /** Escolhe a pasta de backups sem poluir a raiz quando existe Git. */
 function backupRoot(project, id) {
-  return fs.existsSync(path.join(project, '.git'))
-    ? path.join(project, '.git', 'chuck-ai-toolkit', 'backups', id)
+  const marker = path.join(project, '.git');
+  let directory = fs.existsSync(marker) ? marker : null;
+  // Num worktree ou submódulo o `.git` é um ficheiro que aponta para a pasta do Git.
+  if (directory && !fs.statSync(marker).isDirectory()) {
+    const found = runGit(project, ['rev-parse', '--absolute-git-dir']);
+    directory = found.status === 0 ? found.stdout.trim() : null;
+  }
+  return directory
+    ? path.join(directory, 'chuck-ai-toolkit', 'backups', id)
     : path.join(project, '.chuck-backups', id);
 }
 
@@ -435,7 +442,7 @@ function auditRouting(project) {
     }
     for (const name of rule.skills || []) {
       routed.add(name);
-      if (!fs.existsSync(path.join(project, '.chuck', 'skills', name, 'SKILL.md'))) issues.push(`ROUTING: skill inexistente ${name} (${rule.id})`);
+      if (!/^[a-z0-9-]{1,64}$/.test(name) || !fs.existsSync(path.join(project, '.chuck', 'skills', name, 'SKILL.md'))) issues.push(`ROUTING: skill inexistente ${name} (${rule.id})`);
     }
     for (const name of rule.mcps || []) if (!known.has(name)) issues.push(`ROUTING: MCP fora do catálogo ${name} (${rule.id})`);
   }
@@ -805,6 +812,15 @@ function refreshTemplate(template, doApply, forDistribution = false) {
       }
     }
   }
+  // O pacote do Toolkit na raiz anuncia a versão do runtime; o `audit` desse repositório confronta-as.
+  const rootPackage = path.join(template, 'package.json');
+  // Com o manifesto em conflito fica o antigo: o pacote não pode anunciar a versão nova.
+  const manifestHeld = actions.some(action => action.relative === '.chuck/manifest.json' && action.type === 'candidate');
+  if (forDistribution && !manifestHeld && fs.existsSync(rootPackage)) {
+    if (fs.lstatSync(rootPackage).isSymbolicLink()) throw new Error('package.json do Toolkit é uma ligação simbólica; não se escreve através dela.');
+    const data = JSON.parse(fs.readFileSync(rootPackage, 'utf8'));
+    if (data.name === 'chuck-ai-toolkit' && data.version !== VERSION) actions.push({ type: 'update-version', relative: 'package.json' });
+  }
   actions.push({ type: 'write-lock', relative: '.chuck/toolkit-lock.json' });
   printPlan('SYNC DO TEMPLATE', actions);
   if (!doApply) {
@@ -819,6 +835,14 @@ function refreshTemplate(template, doApply, forDistribution = false) {
     if (action.type === 'exclude-private' || action.type === 'remove-retired') {
       backup(template, action.relative, id);
       fs.unlinkSync(path.join(template, action.relative));
+    }
+    else if (action.type === 'update-version') {
+      backup(template, action.relative, id);
+      const target = path.join(template, action.relative);
+      const text = fs.readFileSync(target, 'utf8');
+      const data = { ...JSON.parse(text), version: VERSION };
+      const eol = text.includes('\r\n') ? '\r\n' : '\n';
+      fs.writeFileSync(target, JSON.stringify(data, null, 2).replaceAll('\n', eol) + eol, 'utf8');
     }
     else if (action.type === 'write-lock') {
       const lockTarget = path.join(template, action.relative);

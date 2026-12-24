@@ -227,8 +227,9 @@ def build(coordinator, memory, checkpointer):
         learned = state.get("learned") or []
         if outcome == "done":
             learned = learn(state, situation=state["objective"], action=state["objective"], outcome="success",
-                            status="verified", evidence=["collab:%s revisão no digest %s" % (
-                                state["request_id"], str(packet.get("digest"))[:12])])
+                            status="verified", evidence=["collab:%s revisão no digest %s pacote %s" % (
+                                state["request_id"], str(packet.get("digest"))[:12],
+                                str(packet.get("identity") or "")[:12])])
         elif outcome == "blocked" and name != "stale":  # numa árvore mudada o contexto já não é o mesmo
             learned = learn(state, situation=state["objective"], action=state["objective"], outcome="failure",
                             cause="; ".join(packet.get("blocking") or []) or reason,
@@ -325,9 +326,11 @@ def inspect(directory, coordinator, memory, request_id):
 def revalidate(snapshot, coordinator):
     """Uma conclusão guardada só vale enquanto o coordenador a der por válida para o mesmo conteúdo."""
     result = describe(snapshot)
-    if result["outcome"] == "done" and not still_reviewed(coordinator, snapshot.values["request_id"],
-                                                          snapshot.values["packet"]):
-        result.update({"outcome": "stale", "state": "stale", "reason": CHANGED})
+    pending = (result["waiting"] or {}).get("kind") == "authorization"
+    if (result["outcome"] in ("done", "waiting_authorization") or pending) and not still_reviewed(
+            coordinator, snapshot.values["request_id"], snapshot.values["packet"]):
+        # Não se pede a autorização de um conteúdo que já não é o revisto.
+        result.update({"outcome": "stale", "state": "stale", "reason": CHANGED, "waiting": None})
     return result
 
 

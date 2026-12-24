@@ -956,5 +956,66 @@ test('o PATH entregue aos agentes não tem pastas do projeto nem relativas', asy
   const project = temp(); const outside = temp();
   protectRoot(project);
   const value = [path.join(project, 'node_modules', '.bin'), 'relativa', '.', project, outside].join(path.delimiter);
-  assert.equal(safePath(value), outside);
+  const trusted = fs.realpathSync.native(outside);
+  assert.equal(safePath(value), trusted);
+  if (process.platform === 'win32') assert.equal(safePath(['\\sem\\unidade', outside].join(path.delimiter)), trusted);
+  else {
+    // `ligação/..` é, para o sistema, a pasta acima do destino: aqui o próprio projeto.
+    fs.mkdirSync(path.join(project, 'sub'));
+    fs.symlinkSync(path.join(project, 'sub'), path.join(outside, 'ligacao'));
+    assert.equal(safePath([`${outside}/ligacao/..`, outside].join(path.delimiter)), trusted);
+  }
+  // Sem nada de confiança fica a pasta do sistema, nunca um PATH vazio.
+  const fallback = safePath(['.', project].join(path.delimiter));
+  assert.ok(fallback && fallback.split(path.delimiter).every(directory => path.isAbsolute(directory) && !directory.startsWith(project)), fallback);
+});
+
+test('audit recusa um caminho no lugar do nome de uma skill', () => {
+  const project = fixture();
+  fs.writeFileSync(path.join(project, '.chuck', 'skills', 'routing.json'), JSON.stringify({ rules: [{ id: 'x', words: ['x'], skills: ['../adapters/claude/user-skills/chuck'] }] }));
+  const result = run(['audit', '--project', project]);
+  assert.match(result.stdout + result.stderr, /skill inexistente/);
+});
+
+test('refresh-template de distribuição alinha a versão do package.json do Toolkit', () => {
+  const template = temp(); const file = path.join(template, 'package.json');
+  fs.writeFileSync(file, '{\n  "name": "chuck-ai-toolkit",\n  "config": { "version": "9" },\n  "version": "0.0.1",\n  "private": true\n}\n');
+  const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
+  assert.equal(result.status, 0, result.stderr);
+  const version = JSON.parse(fs.readFileSync(path.join(template, '.chuck', 'manifest.json'), 'utf8')).version;
+  const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([written.version, written.config.version], [version, '9']);
+});
+
+test('refresh-template mantém a versão do pacote quando o manifesto do destino está em conflito', () => {
+  const template = temp(); const file = path.join(template, 'package.json');
+  fs.mkdirSync(path.join(template, '.chuck'));
+  fs.writeFileSync(path.join(template, '.chuck', 'manifest.json'), '{"version":"0.0.1"}\n');
+  fs.writeFileSync(file, '{"name":"chuck-ai-toolkit","version":"0.0.1"}\n');
+  const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, '0.0.1');
+});
+
+test('refresh-template guarda a cópia de segurança num worktree, onde .git é um ficheiro', () => {
+  const base = temp(); const template = path.join(temp(), 'wt');
+  const git = (...args) => { const done = spawnSync('git', args, { cwd: base, encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr); };
+  git('init', '-q');
+  fs.writeFileSync(path.join(base, 'package.json'), '{"name":"chuck-ai-toolkit","version":"0.0.1"}\n');
+  git('add', 'package.json');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  git('worktree', 'add', '-q', '-b', 'wt', template);
+  const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.notEqual(JSON.parse(fs.readFileSync(path.join(template, 'package.json'), 'utf8')).version, '0.0.1');
+});
+
+test('refresh-template não escreve através de um package.json que é ligação simbólica', { skip: process.platform === 'win32' && 'criar ligações exige privilégio no Windows' }, () => {
+  const template = temp(); const outside = path.join(temp(), 'package.json');
+  const original = '{"name":"chuck-ai-toolkit","version":"0.0.1"}';
+  fs.writeFileSync(outside, original);
+  fs.symlinkSync(outside, path.join(template, 'package.json'));
+  const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(outside, 'utf8'), original);
 });

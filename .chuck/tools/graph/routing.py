@@ -31,6 +31,9 @@ def _usable(rule):
                     for name in ("words", "skills", "domains", "intents", "mcps")))
 
 
+SKILL_NAME = re.compile(r"[a-z0-9-]{1,64}")  # o mesmo que o `collab` aceita: um nome, nunca um caminho
+
+
 def configured_mcps(root, home=None, environ=None):
     """Só os nomes dos servidores MCP configurados nos clientes; nunca comandos, ambiente ou segredos."""
     environ = os.environ if environ is None else environ
@@ -86,7 +89,7 @@ def select(root, objective, domain=None, intent=None, runtime=".chuck", configur
         for rule in ranked:
             names = rule.get("skills") or []
             if len(skills) < limit and index < len(names) and names[index] not in skills \
-                    and (base / names[index] / "SKILL.md").is_file():
+                    and SKILL_NAME.fullmatch(names[index]) and (base / names[index] / "SKILL.md").is_file():
                 skills.append(names[index])
     available = configured_mcps(root) if configured is None else set(configured)
     mcps = []

@@ -7,19 +7,31 @@ import re
 import subprocess
 from pathlib import Path
 
+SUITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 RANK = {"direct": 0, "collaborative": 1, "critical": 2}
+
+
+def _argv_matches(suite):
+    """O que corre é o `argv`: tem de ser o que o comando declarado produz."""
+    command = str(suite.get("command") or "")
+    try:
+        expected = json.loads(command) if command.startswith("[") else None
+    except ValueError:
+        return False
+    return suite.get("argv") == expected
 
 
 def still_valid(coordinator, item):
     """Um sucesso aprendido pelo grafo só é facto se alguma das revisões citadas for a da árvore atual."""
-    found = [match for match in (re.match(r"collab:(\S+) revisão no digest (\w+)", reference)
+    found = [match for match in (re.match(r"collab:(\S+) revisão no digest (\w+)(?: pacote ?(\w*))?", reference)
                                  for reference in item.get("evidence") or []) if match]
     for match in found:
         try:
             current = coordinator.status(match.group(1))
         except (RuntimeError, OSError, ValueError):
             continue
-        if current["state"] == "done" and str(current.get("digest") or "").startswith(match.group(2)):
+        if (current["state"] == "done" and str(current.get("digest") or "").startswith(match.group(2))
+                and str(current.get("identity") or "")[:12] == (match.group(3) or "")):
             return True
     return not found
 
@@ -53,9 +65,17 @@ class Coordinator:
         wanted = self._call("route", *args)["profile"]
         if wanted != "critical" and not args and default != "auto":
             wanted = default
-        suites = {"%s=%s" % (item.get("name"), item.get("command")) for item in stored.get("suites") or []}
+        declared = route.get("test") or []
+        # Pares como o `parseSuites` do collab os lê: nome até ao primeiro `=`, comando depois.
+        asked = [tuple(part.strip() for part in str(item).partition("=")[::2]) for item in declared]
+        kept = [(str(item.get("name") or ""), str(item.get("command") or "")) for item in stored.get("suites") or []]
+        names = [name for name, _ in kept]
+        # Uma suite a mais no pacote correria sem o pedido atual a ter declarado.
         return (RANK.get(stored.get("profile"), 0) >= RANK.get(wanted, 2)
-                and set(route.get("test") or []) <= suites)
+                and sorted(asked) == sorted(kept)
+                and len(set(names)) == len(names)  # o coordenador identifica os resultados pelo nome
+                and all(SUITE_NAME.fullmatch(name) for name in names)
+                and all(_argv_matches(item) for item in stored.get("suites") or []))
 
     def head(self):
         result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.root), capture_output=True, text=True)

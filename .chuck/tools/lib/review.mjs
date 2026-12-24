@@ -143,13 +143,20 @@ const inside = (file, root) => {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
 
-const real = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+// A variante nativa resolve como o sistema operativo: primeiro a ligação, depois o `..`.
+const canonical = file => { try { return fs.realpathSync.native(file); } catch { return null; } };
+const real = file => canonical(file) || path.resolve(file);
 
 /** Só pastas absolutas: um nome solto (ou o `where.exe`) procuraria primeiro na pasta atual, que é código do projeto. */
 function onPath(names) {
   return (process.env.PATH || process.env.Path || '').split(path.delimiter)
-    .filter(directory => path.isAbsolute(directory))
+    .filter(qualified)
     .flatMap(directory => names.map(name => path.join(directory, name)));
+}
+
+/** No Windows, `\pasta` depende da unidade atual: só contam caminhos com unidade ou UNC. */
+function qualified(directory) {
+  return process.platform === 'win32' ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(directory) : path.isAbsolute(directory);
 }
 
 const protectedRoots = new Set();
@@ -165,9 +172,13 @@ const fromProject = file => projectRoots().some(root => inside(real(file), root)
 
 /** Um script com `env` resolveria o interpretador no projeto: saem as pastas dele e as relativas. */
 export function safePath(value) {
-  return String(value || '').split(path.delimiter)
-    .filter(directory => path.isAbsolute(directory) && !fromProject(directory))
-    .join(path.delimiter);
+  const kept = String(value || '').split(path.delimiter)
+    .filter(qualified).map(canonical)  // entrega-se o que foi validado, não o caminho original
+    .filter(directory => directory && !directory.includes(path.delimiter) && !fromProject(directory));
+  // Um PATH vazio faz o POSIX procurar na pasta atual, que é o projeto.
+  const system = process.platform === 'win32'
+    ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')] : ['/usr/bin', '/bin'];
+  return (kept.length ? kept : system).join(path.delimiter);
 }
 
 export function candidates(name) {

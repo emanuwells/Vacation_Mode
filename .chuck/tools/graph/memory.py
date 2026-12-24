@@ -126,8 +126,15 @@ class Memory:
                     clean.update({field: old.get(field, "") for field in TEXT_FIELDS})
                     clean.update({"status": "verified", "cause_status": old["cause_status"], "scope": old["scope"]})
                     merged = old["evidence"]
+                history = old.get("history", [])
+                proved = TEXT_FIELDS + ("cause_status",)
+                if clean["scope"] != old["scope"] or any(clean.get(f, "") != old.get(f, "") for f in proved):
+                    # A prova do anterior não prova o novo, nem a privada passa a genérica: fica no histórico.
+                    merged = evidence
+                    history = history[-19:] + [{"evidence": old.get("evidence", []), "at": now,
+                                                "content": {field: old.get(field, "") for field in proved}}]
                 clean.update({"evidence": merged, "created_at": old["created_at"], "seen": old.get("seen", 1) + 1,
-                              "history": old.get("history", [])})
+                              "history": history})
             else:
                 clean.update({"created_at": now, "seen": 1, "history": []})
             clean["id"] = identity
@@ -157,14 +164,17 @@ class Memory:
         current = _versions(versions)
         ranked = []
         for row in rows:
-            if domain and row["domain"] != domain:
+            if domain and _normal(row["domain"]) != _normal(domain):
                 continue
             text = " ".join([row["domain"]] + [row.get(field, "") for field in TEXT_FIELDS]).lower()
             score = len(words & set(re.findall(r"[^\W_]{3,}", text)))
             if not score:
                 continue
-            same = row["environment"] == redact(environment) and row["versions"] == current
+            # A identidade ignora maiúsculas e espaços: a consulta também.
+            same = _normal(row["environment"]) == _normal(redact(environment)) and row["versions"] == current
             item = dict(row, score=score, same_context=same, fact=row["status"] == "verified" and same)
+            if row["project"] != redact(project):
+                item.pop("history", None)  # o que foi privado do outro projeto não viaja com o genérico
             ranked.append(item)
         ranked.sort(key=lambda item: (item["fact"], item["score"], item["seen"]), reverse=True)
         return {
