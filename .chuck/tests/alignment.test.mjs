@@ -149,6 +149,27 @@ test('distribuição falhada não bloqueia a implementação, retoma e confirma 
   // Uma pasta residual não impede o estado global.
   fs.mkdirSync(path.join(checkouts, 'residual'));
   assert.equal(JSON.parse(node(tool, 'refresh-template', '--status').stdout).state, 'published');
+  // Um pacote na raiz do Toolkit com outra versão não conta como publicado.
+  const toolkit = path.join(checkouts, 'Chuck_AI_Toolkit');
+  write(toolkit, 'package.json', '{"name":"chuck-ai-toolkit","version":"0.0.1"}\n');
+  git(toolkit, 'add', 'package.json');
+  git(toolkit, 'commit', '-qm', 'pacote antigo');
+  git(toolkit, 'push', '-q');
+  const drifted = JSON.parse(node(tool, 'refresh-template', '--status').stdout);
+  assert.deepEqual([drifted.state, drifted.destinations[0].state, drifted.destinations[0].reason], ['prepared', 'outdated', 'package.json com outra versão']);
+  write(toolkit, 'package.json', 'não é JSON');
+  git(toolkit, 'commit', '-qam', 'pacote inválido');
+  git(toolkit, 'push', '-q');
+  assert.equal(JSON.parse(node(tool, 'refresh-template', '--status').stdout).destinations[0].reason, 'package.json inválido');
+  // Acima do limite de leitura o ficheiro existe mas não se consegue ler.
+  write(toolkit, 'package.json', 'x'.repeat(17 * 1024 * 1024));
+  git(toolkit, 'commit', '-qam', 'pacote ilegível');
+  git(toolkit, 'push', '-q');
+  assert.equal(JSON.parse(node(tool, 'refresh-template', '--status').stdout).destinations[0].state, 'unverified');
+  git(toolkit, 'rm', '-q', 'package.json');
+  git(toolkit, 'commit', '-qm', 'sem pacote');
+  git(toolkit, 'push', '-q');
+  assert.equal(JSON.parse(node(tool, 'refresh-template', '--status').stdout).state, 'published');
   git(template, 'remote', 'set-url', 'origin', pair('fork').remote);
   assert.equal(JSON.parse(node(tool, 'refresh-template', '--status').stdout).state, 'prepared');
 });

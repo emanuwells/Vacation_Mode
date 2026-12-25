@@ -658,8 +658,25 @@ function distributionStatus(args) {
     const found = publishedDifferences(directory, upstream.remoteSha, source.files);
     const official = officials.includes(name);
     const differing = official ? [...found.differing, ...found.customised] : found.differing;
-    const published = lock.version === source.version && !differing.length;
-    return { name, state: published ? 'published' : 'outdated', commit: upstream.remoteSha, version: lock.version, differingCount: differing.length };
+    // O pacote do Toolkit na raiz anuncia a versão do runtime: publicado com outra, o `audit` recusa-o.
+    let stale = null;
+    // Ausente e ilegível não são o mesmo: sem ler o ficheiro, o destino fica por verificar.
+    const unreadable = { name, state: 'unverified', reason: 'package.json ilegível' };
+    const listed = name === 'Chuck_AI_Toolkit' && git(directory, ['ls-tree', '--name-only', upstream.remoteSha, '--', 'package.json']);
+    if (listed && listed.status !== 0) return unreadable;
+    if (listed && listed.stdout.trim()) {
+      const shown = git(directory, ['show', upstream.remoteSha + ':package.json']);
+      if (shown.status !== 0) return unreadable;
+      try {
+        const data = JSON.parse(shown.stdout);
+        if (data.name === 'chuck-ai-toolkit' && data.version !== source.version) stale = 'package.json com outra versão';
+      } catch { stale = 'package.json inválido'; }
+    }
+    const published = lock.version === source.version && !differing.length && !stale;
+    return {
+      name, state: published ? 'published' : 'outdated', commit: upstream.remoteSha, version: lock.version,
+      differingCount: differing.length, ...(stale && { reason: stale })
+    };
   });
   const published = destinations.every(item => !required.has(item.name) || item.state === 'published');
   const state = published ? 'published' : current.state === 'published' ? 'prepared' : current.state;

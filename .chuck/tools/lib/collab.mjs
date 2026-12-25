@@ -278,8 +278,13 @@ function start(project, runtimeDir, config, args) {
   return summary(config, packet, project, runtimeDir);
 }
 
+// Os brancos do `strip` do Python (inclui U+001C a U+001F e U+0085) e os do `trim` do JavaScript.
+const EDGE_SPACE = /^[\s\u001c-\u001f\u0085]+|[\s\u001c-\u001f\u0085]+$/g;
+
 export function selectProfile(args) {
-  if (args.risk === 'high' || args.risk === 'critical' || args.environment === 'production' || args.intent === 'deploy') return 'critical';
+  // Ignorar maiúsculas só pode subir o perfil: a memória trata `PRODUCTION` e `production` como o mesmo contexto.
+  const [environment, intent] = [args.environment, args.intent].map(value => String(value || '').replace(EDGE_SPACE, '').toLowerCase());
+  if (args.risk === 'high' || args.risk === 'critical' || environment === 'production' || intent === 'deploy') return 'critical';
   if (args.intent === 'consultation' || args.intent === 'diagnosis') return 'direct';
   return ['medium', 'complex'].includes(args.complexity) ? 'collaborative' : 'direct';
 }

@@ -22,6 +22,7 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
 from coordinator import still_valid  # noqa: E402
+from memory import same_context, same_domain  # noqa: E402
 from routing import select  # noqa: E402
 
 MAX_STEPS = 24
@@ -108,8 +109,8 @@ def build(coordinator, memory, checkpointer):
         facts = []
         for identity in state.get("recalled") or []:
             item = memory.get(identity)
-            if (item and item["status"] == "verified" and item["domain"] == (state.get("domain") or "geral") and item["versions"] == (state.get("versions") or {})
-                    and item["environment"] == (state.get("environment") or "local")):
+            if (item and item["status"] == "verified" and same_domain(item, state.get("domain") or "geral")
+                    and same_context(item, state.get("environment") or "local", state.get("versions"))):
                 if not still_valid(coordinator, item):
                     continue
                 facts.append(item.get("fix") or item.get("prevention") or item["situation"])
@@ -287,6 +288,15 @@ def lock(directory, request_id):
         handle.close()
 
 
+WEAK = "o pedido exige agora um perfil mais exigente do que o do pacote guardado: cria-o com outro --id"
+
+
+def outdated(coordinator, values):
+    profile = (values.get("packet") or {}).get("profile")
+    sufficient = getattr(coordinator, "sufficient", None)
+    return bool(profile and sufficient and not sufficient(profile, values.get("route") or {}))
+
+
 def advance(directory, coordinator, memory, request_id, initial: Optional[dict] = None, answer=None, execute=False):
     """Arranca ou retoma o pedido até à próxima paragem, e devolve o que ficou."""
     with lock(directory, request_id):
@@ -303,6 +313,8 @@ def advance(directory, coordinator, memory, request_id, initial: Optional[dict] 
                         request_id, ", ".join(different)))
             retry = (snapshot.values.get("outcome") == "repeated_failure" and initial is not None
                      and str(initial.get("retry_reason") or "").strip())
+            if snapshot.values and not retry and outdated(coordinator, snapshot.values):
+                return revalidate(snapshot, coordinator)  # nem chamadas nem autorização com o perfil antigo
             if retry:
                 graph.invoke(dict(initial, request_id=request_id, outcome="", reason=""), config)
             elif not snapshot.values:
@@ -326,6 +338,9 @@ def inspect(directory, coordinator, memory, request_id):
 def revalidate(snapshot, coordinator):
     """Uma conclusão guardada só vale enquanto o coordenador a der por válida para o mesmo conteúdo."""
     result = describe(snapshot)
+    if outdated(coordinator, snapshot.values):
+        result.update({"outcome": "stale", "state": "stale", "reason": WEAK, "waiting": None})
+        return result
     pending = (result["waiting"] or {}).get("kind") == "authorization"
     if (result["outcome"] in ("done", "waiting_authorization") or pending) and not still_reviewed(
             coordinator, snapshot.values["request_id"], snapshot.values["packet"]):

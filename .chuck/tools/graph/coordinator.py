@@ -11,14 +11,38 @@ SUITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 RANK = {"direct": 0, "collaborative": 1, "critical": 2}
 
 
-def _argv_matches(suite):
-    """O que corre é o `argv`: tem de ser o que o comando declarado produz."""
-    command = str(suite.get("command") or "")
+# O que o `trim` do JavaScript remove: difere do `strip` do Python no U+0085, U+001C a U+001F e U+FEFF.
+JS_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+            "\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def _suite(declaration):
+    """(nome, comando, argv) como o `parseSuites` do collab os lê, ou None se ele recusar a declaração."""
+    name, separator, command = str(declaration).partition("=")
+    name, command = name.strip(JS_SPACE), command.strip(JS_SPACE)
+    if not separator or not SUITE_NAME.fullmatch(name) or not command:
+        return None
+    argv = None
+    if command.startswith("["):
+        try:
+            argv = json.loads(command)
+        except ValueError:
+            return None
+        if not (isinstance(argv, list) and argv
+                and all(isinstance(item, str) and "\0" not in item for item in argv)):
+            return None
+    return name, command, argv
+
+
+def _enough(coordinator, request_id, current):
+    """A revisão citada tem de continuar a bastar para o que o pedido original hoje exige."""
+    sufficient = getattr(coordinator, "sufficient", None)
+    if sufficient is None:
+        return True
     try:
-        expected = json.loads(command) if command.startswith("[") else None
-    except ValueError:
+        return sufficient(current.get("profile"), coordinator.route_of(request_id))
+    except (RuntimeError, OSError, ValueError, KeyError):
         return False
-    return suite.get("argv") == expected
 
 
 def still_valid(coordinator, item):
@@ -31,7 +55,8 @@ def still_valid(coordinator, item):
         except (RuntimeError, OSError, ValueError):
             continue
         if (current["state"] == "done" and str(current.get("digest") or "").startswith(match.group(2))
-                and str(current.get("identity") or "")[:12] == (match.group(3) or "")):
+                and str(current.get("identity") or "")[:12] == (match.group(3) or "")
+                and _enough(coordinator, match.group(1), current)):
             return True
     return not found
 
@@ -55,27 +80,35 @@ class Coordinator:
     def packet_file(self, request_id):
         return self.root / self.runtime / "state" / "collab" / (request_id + ".json")
 
-    def check_reuse(self, stored, route):
-        """Um pacote já existente só serve se for pelo menos tão exigente como o pedido e tiver as mesmas suites."""
+    def wanted(self, route):
+        """O perfil que o pedido exige com as regras atuais."""
         args = []
         for name in ("intent", "complexity", "risk", "environment"):
             if route.get(name):
                 args += ["--" + name, route[name]]
         default = self._call("profile")["default"]
         wanted = self._call("route", *args)["profile"]
-        if wanted != "critical" and not args and default != "auto":
-            wanted = default
+        return default if wanted != "critical" and not args and default != "auto" else wanted
+
+    def sufficient(self, profile, route):
+        """Um pedido guardado antes de as regras passarem a exigir mais não se retoma com o perfil antigo."""
+        return RANK.get(profile, 0) >= RANK.get(self.wanted(route), 2)
+
+    def check_reuse(self, stored, route):
+        """Um pacote já existente só serve se for pelo menos tão exigente como o pedido e tiver as mesmas suites."""
+        wanted = self.wanted(route)
+        suites = stored.get("suites") or []
+        if not all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in suites):
+            return False
         declared = route.get("test") or []
-        # Pares como o `parseSuites` do collab os lê: nome até ao primeiro `=`, comando depois.
-        asked = [tuple(part.strip() for part in str(item).partition("=")[::2]) for item in declared]
-        kept = [(str(item.get("name") or ""), str(item.get("command") or "")) for item in stored.get("suites") or []]
-        names = [name for name, _ in kept]
+        asked = [_suite(item) for item in declared]
+        kept = [(item.get("name"), item.get("command"), item.get("argv")) for item in suites]
+        # O que corre é o `argv` e o resultado identifica-se pelo nome: tudo tem de vir do que foi declarado.
         # Uma suite a mais no pacote correria sem o pedido atual a ter declarado.
+        expected = {suite[0]: suite[1:] for suite in asked if suite}
         return (RANK.get(stored.get("profile"), 0) >= RANK.get(wanted, 2)
-                and sorted(asked) == sorted(kept)
-                and len(set(names)) == len(names)  # o coordenador identifica os resultados pelo nome
-                and all(SUITE_NAME.fullmatch(name) for name in names)
-                and all(_argv_matches(item) for item in stored.get("suites") or []))
+                and len(expected) == len(asked) == len(kept)
+                and {name: (command, argv) for name, command, argv in kept} == expected)
 
     def head(self):
         result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.root), capture_output=True, text=True)
@@ -83,6 +116,10 @@ class Coordinator:
 
     def _origin(self, request_id):
         return self.root / self.runtime / "state" / "graph" / "requests" / (request_id + ".json")
+
+    def route_of(self, request_id):
+        """Sem o ficheiro de origem não se sabe o que foi pedido: falha, em vez de assumir um pedido vazio."""
+        return json.loads(self._origin(request_id).read_text(encoding="utf-8")).get("route") or {}
 
     def _same_request(self, request_id, stored, base, route, domain):
         """O objetivo original fica guardado à parte: o texto enviado pode levar referências acrescentadas."""

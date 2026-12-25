@@ -1008,6 +1008,19 @@ test('refresh-template guarda a cópia de segurança num worktree, onde .git é 
   const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
   assert.equal(result.status, 0, result.stderr);
   assert.notEqual(JSON.parse(fs.readFileSync(path.join(template, 'package.json'), 'utf8')).version, '0.0.1');
+  const gitDir = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: template, encoding: 'utf8' }).stdout.trim();
+  const backups = path.join(gitDir, 'chuck-ai-toolkit', 'backups');
+  const saved = path.join(backups, fs.readdirSync(backups)[0], 'package.json');
+  assert.equal(JSON.parse(fs.readFileSync(saved, 'utf8')).version, '0.0.1');
+});
+
+test('o ambiente de produção é crítico seja qual for a escrita', async () => {
+  const { selectProfile } = await import('../tools/lib/collab.mjs');
+  assert.equal(selectProfile({ complexity: 'medium', environment: ' PRODUCTION ' }), 'critical');
+  assert.equal(selectProfile({ intent: 'Deploy' }), 'critical');
+  assert.equal(selectProfile({ complexity: 'medium', environment: 'preprod' }), 'collaborative');
+  // Outra escrita de um intent nunca baixa o perfil nem salta a validação do risco.
+  assert.equal(selectProfile({ intent: 'Diagnosis', complexity: 'medium' }), 'collaborative');
 });
 
 test('refresh-template não escreve através de um package.json que é ligação simbólica', { skip: process.platform === 'win32' && 'criar ligações exige privilégio no Windows' }, () => {
@@ -1018,4 +1031,13 @@ test('refresh-template não escreve através de um package.json que é ligação
   const result = run(['refresh-template', '--template', template, '--distribution', '--apply']);
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(outside, 'utf8'), original);
+});
+
+test('selectProfile ignora nas pontas os brancos que o Python também ignora', async () => {
+  const { selectProfile } = await import('../tools/lib/collab.mjs');
+  for (const mark of ['\u0085', '\u001c', '\u001d', '\u001e', '\u001f', '\ufeff', ' ']) {
+    for (const environment of [`PRODUCTION${mark}`, `${mark}production`]) {
+      assert.equal(selectProfile({ environment, complexity: 'medium' }), 'critical', JSON.stringify(environment));
+    }
+  }
 });

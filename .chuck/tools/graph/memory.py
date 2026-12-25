@@ -60,6 +60,26 @@ def _versions(value):
     return {redact(key): redact(item) for key, item in sorted((value or {}).items())}
 
 
+_MARKER = re.compile(r"(?i)\[(email|omitido|chave privada)\]")
+
+
+def _intact(value):
+    """Um identificador redigido, agora ou quando foi guardado, já não distingue nada: não prova o contexto."""
+    text = str(value or "")
+    return redact(text) == text and not _MARKER.search(text)
+
+
+def same_domain(item, domain):
+    return _intact(domain) and _normal(item["domain"]) == _normal(domain)
+
+
+def same_context(item, environment, versions):
+    """Como na identidade: maiúsculas e espaços não fazem outro ambiente."""
+    if not all(map(_intact, [environment, *(versions or {}).keys(), *(versions or {}).values()])):
+        return False
+    return _normal(item["environment"]) == _normal(environment) and item["versions"] == _versions(versions)
+
+
 class Memory:
     def __init__(self, path):
         self.path = Path(path)
@@ -161,17 +181,16 @@ class Memory:
         """
         words = {word for word in re.findall(r"[^\W_]{3,}", str(query or "").lower())}
         rows = self._rows("(project = ? OR scope = 'generic') AND status != 'obsolete'", (redact(project),))
-        current = _versions(versions)
         ranked = []
         for row in rows:
-            if domain and _normal(row["domain"]) != _normal(domain):
+            if domain and _normal(row["domain"]) != _normal(redact(domain)):
                 continue
             text = " ".join([row["domain"]] + [row.get(field, "") for field in TEXT_FIELDS]).lower()
             score = len(words & set(re.findall(r"[^\W_]{3,}", text)))
             if not score:
                 continue
-            # A identidade ignora maiúsculas e espaços: a consulta também.
-            same = _normal(row["environment"]) == _normal(redact(environment)) and row["versions"] == current
+            same = (same_context(row, environment, versions) and _intact(row["domain"])
+                    and (not domain or same_domain(row, domain)))
             item = dict(row, score=score, same_context=same, fact=row["status"] == "verified" and same)
             if row["project"] != redact(project):
                 item.pop("history", None)  # o que foi privado do outro projeto não viaja com o genérico
