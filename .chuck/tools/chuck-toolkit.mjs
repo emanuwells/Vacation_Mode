@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { knowledgeCommand, auditKnowledge } from './lib/knowledge.mjs';
+import { redactSecrets } from './lib/inputs.mjs';
 import { integrationsCommand, auditIntegrations } from './lib/integrations.mjs';
 import { githubCommand } from './lib/github.mjs';
 import { reviewCommand } from './lib/review.mjs';
@@ -56,6 +57,10 @@ const IMMUTABLE_RUNTIME_FILES = new Set(RUNTIME_MANIFEST.immutableRuntimeFiles |
 ]);
 
 /** Converte argumentos CLI simples em objeto. */
+// Opções sem valor: `--execute=false` não pode chegar como o texto «false», que conta como verdadeiro.
+const BOOLEAN_OPTIONS = new Set(['all', 'apply', 'cache', 'changed', 'collaborate', 'distribution', 'execute', 'external',
+  'fetch', 'json', 'offline', 'prepare', 'required', 'status', 'strict']);
+
 function parseArgs(argv) {
   const output = { _: [] };
   for (let index = 0; index < argv.length; index += 1) {
@@ -64,12 +69,18 @@ function parseArgs(argv) {
       output._.push(value);
       continue;
     }
-    const key = value.slice(2);
-    const next = argv[index + 1];
-    if (next && !next.startsWith('--')) {
+    // `--risk=high` vale o mesmo que `--risk high`; ignorada, a opção deixava o perfil cair para `direct`.
+    const [, key, inline] = /^--([^=]*)(?:=([\s\S]*))?$/.exec(value);
+    if (inline !== undefined && BOOLEAN_OPTIONS.has(key)) {
+      if (inline !== 'true' && inline !== 'false') throw new Error(`--${key} aceita só true ou false.`);
+      output[key] = inline === 'true';
+      continue;
+    }
+    const next = inline ?? argv[index + 1];
+    if (inline !== undefined || (next && !next.startsWith('--'))) {
       // --test repete-se (uma suite por ocorrência); nas restantes opções vale a última.
       output[key] = key === 'test' && output[key] !== undefined ? [].concat(output[key], next) : next;
-      index += 1;
+      if (inline === undefined) index += 1;
     } else {
       output[key] = true;
     }
@@ -1143,6 +1154,6 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error(`ERRO: ${error.message}`);
+  console.error(`ERRO: ${redactSecrets(error.message)}`);
   process.exitCode = 1;
 }

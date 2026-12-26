@@ -13,6 +13,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from inputs import environment_name, redact_secrets
+
 STATUSES = ("observation", "hypothesis", "verified", "obsolete", "contradicted")
 OUTCOMES = ("success", "failure")
 TEXT_FIELDS = ("situation", "action", "result", "cause", "fix", "prevention", "limitations")
@@ -32,11 +34,16 @@ _SECRETS = (
 )
 
 
-def redact(text):
-    value = str(text or "")
+def scrub(text):
+    """Sem segredos nem emails e sem corte: é o texto inteiro que distingue um pedido de outro."""
+    value = redact_secrets(text)
     for pattern, replacement in _SECRETS:
         value = pattern.sub(replacement, value)
-    return value[:MAX_TEXT]
+    return value
+
+
+def redact(text):
+    return scrub(text)[:MAX_TEXT]
 
 
 def _evidence(value):
@@ -77,7 +84,7 @@ def same_context(item, environment, versions):
     """Como na identidade: maiúsculas e espaços não fazem outro ambiente."""
     if not all(map(_intact, [environment, *(versions or {}).keys(), *(versions or {}).values()])):
         return False
-    return _normal(item["environment"]) == _normal(environment) and item["versions"] == _versions(versions)
+    return environment_name(item["environment"]) == environment_name(environment) and item["versions"] == _versions(versions)
 
 
 class Memory:
@@ -104,7 +111,7 @@ class Memory:
 
     @staticmethod
     def signature(domain, environment, versions, action):
-        parts = [_normal(domain), _normal(environment), json.dumps(_versions(versions), sort_keys=True), _normal(action)]
+        parts = [_normal(domain), environment_name(environment), json.dumps(_versions(versions), sort_keys=True), _normal(action)]
         return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
     def record(self, entry):
@@ -128,7 +135,7 @@ class Memory:
             "outcome": entry["outcome"], "status": status, "evidence": evidence,
             "cause_status": "confirmed" if entry.get("cause_status") == "confirmed" else "hypothesis",
         })
-        signature = self.signature(clean["domain"], clean["environment"], clean["versions"], clean["action"])
+        signature = self.signature(clean["domain"], clean["environment"], clean["versions"], scrub(entry["action"]))
         identity = hashlib.sha256("\x00".join(
             [clean["project"], signature, clean["outcome"], _normal(clean["situation"])]).encode("utf-8")).hexdigest()[:16]
         now = _now()
@@ -203,7 +210,7 @@ class Memory:
 
     def known_failure(self, project, domain, action, environment="local", versions=None):
         """A mesma ação já falhou neste contexto e nada a contradisse nem resolveu depois."""
-        signature = self.signature(redact(domain), redact(environment), versions, redact(action))
+        signature = self.signature(redact(domain), redact(environment), versions, scrub(action))
         with self._open() as db:
             rows = [json.loads(row[0]) for row in db.execute(
                 "SELECT record FROM learnings WHERE project = ? AND signature = ? ORDER BY rowid DESC",

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from coordinator import Coordinator, still_valid  # noqa: E402
+from inputs import check_objective, normalize_route  # noqa: E402
 from memory import STATUSES, Memory  # noqa: E402
 from routing import select  # noqa: E402
 
@@ -139,16 +140,17 @@ def run(argv):
     initial = None
     answer = None
     if args.command == "run":
-        route = {name: getattr(args, name) for name in ("intent", "complexity", "risk", "contract") if getattr(args, name)}
+        route = {name: getattr(args, name) for name in ("intent", "complexity", "risk", "contract")
+                 if getattr(args, name) is not None}
         # Sem indicação, o coordenador aplica o perfil configurado no projeto.
-        if args.target_environment:
+        if args.target_environment is not None:
             route["environment"] = args.target_environment
-        if len(args.objective.strip()) > 600:
-            raise ValueError("Objetivo até 600 caracteres")
+        route = normalize_route(route)
+        objective = check_objective(args.objective)
         if args.test:
             route["test"] = args.test
-        initial = {"project": root.name, "objective": args.objective.strip(), "route": route,
-                   "environment": args.target_environment or "local", "execute": args.execute, "domain": args.domain,
+        initial = {"project": root.name, "objective": objective, "route": route,
+                   "environment": route.get("environment") or "local", "execute": args.execute, "domain": args.domain,
                    "versions": {"head": head(root)}, "retry_reason": args.retry_reason or ""}
     elif args.approve_digest:
         answer = {"digest": args.approve_digest, "reference": args.reference}

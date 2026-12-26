@@ -5,7 +5,10 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
+
+from inputs import check_objective, refuse_secrets
 
 SUITE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 RANK = {"direct": 0, "collaborative": 1, "critical": 2}
@@ -127,28 +130,39 @@ class Coordinator:
         origin = self._origin(request_id)
         if not origin.is_file():
             # Um pacote aberto fora do grafo não diz para que ambiente foi revisto.
-            return text == base.strip()[:600] and not route.get("environment")
+            return text == base and not route.get("environment")
         saved = json.loads(origin.read_text(encoding="utf-8"))
-        return (saved["objective"] == base and text == saved["sent"].strip()[:600]
+        # `sent`: pacotes abertos antes de as referências irem à parte.
+        return (saved["objective"] == base and text in (base, saved.get("sent"))
                 and saved.get("route") == route and saved.get("domain") == domain)
 
-    def start(self, request_id, objective, route, base=None, domain="geral"):
-        base = base or objective
+    def start(self, request_id, objective, route, domain="geral", reference=""):
+        # Antes de qualquer ficheiro: o que for recusado não chega ao disco.
+        check_objective(objective)
+        refuse_secrets("O pedido", route)
         if self.packet_file(request_id).is_file():
             # Só se retoma o pacote do mesmo pedido: outro herdaria uma revisão que não é sua.
             stored = json.loads(self.packet_file(request_id).read_text(encoding="utf-8"))
-            if (not self._same_request(request_id, stored, base, route, domain) or not self.check_reuse(stored, route)
+            if (not self._same_request(request_id, stored, objective, route, domain) or not self.check_reuse(stored, route)
                     or any((stored.get(name) or None) != (route.get(name) or None) for name in ("contract", "risk"))):
                 raise ValueError("Já existe um pacote %s de outro pedido; usa outro --id" % request_id)
         else:
-            args = ["start", "--id", request_id, "--objective", objective]
+            args = ["start", "--id", request_id]
             for name, value in sorted(route.items()):
                 for item in value if isinstance(value, list) else [value]:
                     args += ["--" + name, item]
             origin = self._origin(request_id)
             origin.parent.mkdir(parents=True, exist_ok=True)
-            origin.write_text(json.dumps({"objective": base, "sent": objective, "route": route, "domain": domain}), encoding="utf-8")
-            answer = self._call(*args)
+            origin.write_text(json.dumps({"objective": objective, "route": route, "domain": domain}), encoding="utf-8")
+            with tempfile.TemporaryDirectory(prefix="chuck-objective-") as folder:
+                # Por ficheiro: a linha de comandos do Windows limita o tamanho dos argumentos.
+                sent = Path(folder) / "objective.txt"
+                sent.write_text(objective, encoding="utf-8", newline="")
+                if reference:
+                    extra = Path(folder) / "reference.txt"
+                    extra.write_text(reference, encoding="utf-8", newline="")
+                    args += ["--reference-file", str(extra)]
+                answer = self._call(*args, "--objective-file", str(sent))
             if answer.get("packet") is False:
                 return {"profile": answer["profile"], "state": "direct", "next": None}
         return self.status(request_id)

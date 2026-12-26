@@ -1019,8 +1019,9 @@ test('o ambiente de produção é crítico seja qual for a escrita', async () =>
   assert.equal(selectProfile({ complexity: 'medium', environment: ' PRODUCTION ' }), 'critical');
   assert.equal(selectProfile({ intent: 'Deploy' }), 'critical');
   assert.equal(selectProfile({ complexity: 'medium', environment: 'preprod' }), 'collaborative');
-  // Outra escrita de um intent nunca baixa o perfil nem salta a validação do risco.
-  assert.equal(selectProfile({ intent: 'Diagnosis', complexity: 'medium' }), 'collaborative');
+  // A escrita não muda o perfil: o intent é normalizado antes de decidir e um valor desconhecido é recusado.
+  assert.equal(selectProfile({ intent: 'Diagnosis', complexity: 'medium' }), 'direct');
+  assert.equal(selectProfile({ intent: 'Diagnosis', risk: ' HIGH ' }), 'critical');
 });
 
 test('refresh-template não escreve através de um package.json que é ligação simbólica', { skip: process.platform === 'win32' && 'criar ligações exige privilégio no Windows' }, () => {

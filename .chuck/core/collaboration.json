@@ -10,7 +10,7 @@
     "maxRounds": 3,
     "maxRoundsCeiling": 3,
     "maxExternalCalls": 7,
-    "maxPacketBytes": 65536,
+    "maxPacketBytes": 131072,
     "promptWords": 150,
     "maxFindingsPerRound": 50
   },

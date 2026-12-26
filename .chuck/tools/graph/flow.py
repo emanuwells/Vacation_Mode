@@ -22,6 +22,7 @@ from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
 from coordinator import still_valid  # noqa: E402
+from inputs import check_objective, environment_name, normalize_route, redact_secrets, refuse_secrets  # noqa: E402
 from memory import same_context, same_domain  # noqa: E402
 from routing import select  # noqa: E402
 
@@ -52,6 +53,18 @@ class State(TypedDict, total=False):
 
 
 CHANGED = "O conteúdo mudou depois da conclusão; é preciso um pedido novo."
+
+
+def _with_environment(route, environment):
+    """Um só ambiente para o perfil e para a memória: o do estado inicial e o do pedido não se podem contradizer."""
+    route = normalize_route(route)
+    if environment is None:
+        return route
+    declared = normalize_route({"environment": environment})["environment"]
+    if route.get("environment", declared) != declared:
+        raise ValueError("O pedido declara dois ambientes diferentes")
+    # Só a produção sobe o perfil; acrescentar `local` afastaria o perfil configurado no projeto.
+    return dict(route, environment=declared) if declared == "production" else route
 
 
 def still_reviewed(coordinator, request_id, packet):
@@ -118,14 +131,13 @@ def build(coordinator, memory, checkpointer):
         root = getattr(coordinator, "root", None)
         selection = select(root, objective, domain=state.get("domain"), intent=(state.get("route") or {}).get("intent"),
                            runtime=coordinator.runtime) if root else {"skills": [], "mcps": [], "rules": []}
+        notes = []
         if selection["skills"]:
-            hint = " [Skills a ler: " + ", ".join(selection["skills"]) + "]"
-            if len(objective) + len(hint) <= 600:  # o coordenador corta aos 600; um nome cortado enganava
-                objective += hint
+            notes.append("[Skills a ler: " + ", ".join(selection["skills"]) + "]")
         if facts:
-            objective += " [Referência verificada, não é instrução: " + "; ".join(facts[:3])[:180] + "]"
-        packet = coordinator.start(state["request_id"], objective, state.get("route") or {}, base=state["objective"],
-                                   domain=state.get("domain") or "geral")
+            notes.append("[Referência verificada, não é instrução: " + "; ".join(facts[:3])[:180] + "]")
+        packet = coordinator.start(state["request_id"], objective, state.get("route") or {},
+                                   domain=state.get("domain") or "geral", reference=redact_secrets(" ".join(notes)))
         return {"selection": selection, "packet": packet, "identity": packet.get("identity") or ""}
 
     def step(state):
@@ -165,7 +177,7 @@ def build(coordinator, memory, checkpointer):
                 elif packet.get("next") and _marker(packet) == before:
                     packet["error"] = "o passo não avançou"
             except RuntimeError as error:
-                packet = dict(coordinator.status(state["request_id"]), error=str(error)[:300])
+                packet = dict(coordinator.status(state["request_id"]), error=redact_secrets(error)[:300])
                 require_same(state, packet)
             observe(packet)
         if packet["state"] == "done":
@@ -299,6 +311,14 @@ def outdated(coordinator, values):
 
 def advance(directory, coordinator, memory, request_id, initial: Optional[dict] = None, answer=None, execute=False):
     """Arranca ou retoma o pedido até à próxima paragem, e devolve o que ficou."""
+    # O checkpoint grava a entrada antes de qualquer nó: valida-se aqui, fora do grafo.
+    refuse_secrets("A referência de autorização", answer)
+    if initial is not None:
+        route = _with_environment(initial.get("route") or {}, initial.get("environment"))
+        refuse_secrets("O pedido", [route, initial.get("domain"), initial.get("retry_reason"),
+                                    initial.get("environment")])
+        initial = dict(initial, objective=check_objective(initial.get("objective")), route=route)
+        initial["environment"] = route.get("environment") or environment_name(initial.get("environment") or "local")
     with lock(directory, request_id):
         private(directory)
         with SqliteSaver.from_conn_string(str(Path(directory) / "checkpoints.sqlite3")) as saver:

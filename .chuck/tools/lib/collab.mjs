@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { resolveCodexInvocation, codexEnvironment, assertSafeAgentChanges, candidates, tryRun, newest, protectRoot, safePath } from './review.mjs';
+import { normalizeRoute, checkObjective, refuseSecret, redactSecrets, redactDeep } from './inputs.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
@@ -32,6 +33,14 @@ const PLAN_SCHEMA = {
 function fail(message) { throw new Error(message); }
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const words = text => String(text).trim().split(/\s+/).filter(Boolean);
+/** Cortado só depois de ocultar: um corte a meio separaria o segredo do que o denuncia. */
+const scrub = text => redactSecrets(text);
+
+/** O começo do objetivo para a instrução curta; quando não é o objetivo todo, diz-se. */
+function preview(objective) {
+  const short = Array.from(words(objective).slice(0, 40).join(' ')).slice(0, 300).join('');
+  return short === objective ? short : `${short} […] (só o início; lê o campo objective do pacote todo)`;
+}
 
 function git(project, args, input) {
   const result = spawnSync('git', args, { cwd: project, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 20000, input });
@@ -104,6 +113,8 @@ function load(project, runtimeDir, id) {
 
 function save(project, runtimeDir, config, packet) {
   packet.updatedAt = new Date().toISOString();
+  // Última barreira: o que os agentes, os testes ou a sessão devolveram não se grava com segredos.
+  Object.assign(packet, redactDeep(packet));
   const text = `${JSON.stringify(packet, null, 2)}\n`;
   if (Buffer.byteLength(text) > config.limits.maxPacketBytes) fail(`O pacote excede ${config.limits.maxPacketBytes} bytes. Resume o plano e os findings.`);
   const file = packetFile(project, runtimeDir, packet.id);
@@ -130,14 +141,14 @@ function clean(findings, limit) {
   return findings.slice(0, limit).map(f => {
     if (!f || !SEVERITIES.includes(f.severity) || typeof f.file !== 'string' || typeof f.message !== 'string' || path.isAbsolute(f.file) || f.file.includes('..')) fail('Finding inválido.');
     return { fp: fingerprint(f), severity: f.severity, material: f.material === true, file: f.file.replaceAll('\\', '/'), line: Number.isInteger(f.line) ? f.line : null,
-      message: f.message.slice(0, 400), recommendation: String(f.recommendation || '').slice(0, 400) };
+      message: scrub(f.message).slice(0, 400), recommendation: scrub(f.recommendation || '').slice(0, 400) };
   });
 }
 
 /** Instrução curta para o próximo agente: cita o pacote em vez de repetir o contexto. */
 export function promptFor(config, packet, project, runtimeDir) {
   const file = `${runtimeDir}/state/collab/${packet.id}.json`;
-  const goal = words(packet.objective).slice(0, 40).join(' ');
+  const goal = preview(packet.objective);
   const rules = 'Não reexplores o repositório; confia no pacote. Não faças commit, push nem aplicação em produção.';
   let text;
   if (packet.state === 'planning') text = `Lê ${file}. Papel: planeador. Objetivo: ${goal}. Devolve um plano curto e critérios de aceitação verificáveis. Não edites ficheiros. ${rules}`;
@@ -225,6 +236,11 @@ function failureReason(result) {
   return result.error?.code || `exit ${result.status}`;
 }
 
+/** A mensagem do `JSON.parse` cita a resposta: nunca se deixa sair. */
+function parseAnswer(source, read) {
+  try { return JSON.parse(read()); } catch { fail(`${source} não devolveu JSON válido; o passo fica pendente.`); }
+}
+
 function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable, found) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chuck-collab-'));
   try {
@@ -235,7 +251,7 @@ function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable,
       const result = spawnSync(found.invocation.binary, [...found.invocation.prefix, 'exec', '--ephemeral', '--sandbox', writable ? 'workspace-write' : 'read-only', '--output-schema', schemaFile, '--output-last-message', answer, '-'],
         { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: codexEnvironment() });
       if (result.error || result.status !== 0) fail(`Codex não concluiu (${failureReason(result)}); o passo fica pendente.`);
-      return JSON.parse(fs.readFileSync(answer, 'utf8'));
+      return parseAnswer('Codex', () => fs.readFileSync(answer, 'utf8'));
     }
     const settings = path.join(project, runtimeDir, 'adapters', 'claude', 'settings.json');
     if (!fs.existsSync(settings)) fail('Falta o adaptador Claude (settings.json); sem proteções não há chamada.');
@@ -243,14 +259,15 @@ function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable,
     const result = spawnSync(found.invocation.binary, [...found.invocation.prefix, '--print', '--settings', settings, '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--tools', tools, '--allowedTools', tools, '--permission-mode', writable ? 'acceptEdits' : 'default', '--no-session-persistence'],
       { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: claudeEnvironment() });
     if (result.error || result.status !== 0) fail(`Claude Code não concluiu (${failureReason(result)}); o passo fica pendente.`);
-    const data = JSON.parse(result.stdout);
+    const data = parseAnswer('Claude Code', () => result.stdout);
     if (data.is_error || !data.structured_output) fail('Claude Code devolveu um erro.');
     return data.structured_output;
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // ---- comandos --------------------------------------------------------------------------------
-function start(project, runtimeDir, config, args) {
+function start(project, runtimeDir, config, raw) {
+  const args = normalizeRoute(raw);
   if (args.profile && !config.profiles[args.profile]) fail(`Perfil desconhecido: ${args.profile}.`);
   const operational = selectProfile(args) === 'critical';
   const requested = args.profile || (args.complexity || args.intent || args.risk || args.environment || config.default === 'auto' ? selectProfile(args) : config.default);
@@ -260,13 +277,17 @@ function start(project, runtimeDir, config, args) {
   if (!config.profiles[profile].packet) return { profile, packet: false, next: 'implementa e testa; sem pacote nem chamadas externas.' };
   const file = packetFile(project, runtimeDir, args.id);
   if (fs.existsSync(file)) fail(`O pacote ${args.id} já existe; usa collab status.`);
-  if (typeof args.objective !== 'string' || !args.objective.trim()) fail('Indica --objective.');
+  const objective = checkObjective(typeof args['objective-file'] === 'string'
+    ? fs.readFileSync(args['objective-file'], 'utf8') : args.objective);
+  // O que o grafo sugere vai à parte: o objetivo fica exatamente como foi pedido.
+  const reference = scrub(typeof args['reference-file'] === 'string' ? fs.readFileSync(args['reference-file'], 'utf8') : args.reference || '').slice(0, 1000);
+  refuseSecret('--contract', args.contract || '');
+  for (const entry of [].concat(args.test ?? [])) refuseSecret('--test', entry);
   for (const field of config.profiles[profile].requiredFields || []) {
     if (typeof args[field] !== 'string' || !args[field].trim()) fail(`O perfil ${profile} exige --${field}.`);
   }
-  if (args.risk && !['low', 'medium', 'high', 'critical'].includes(args.risk)) fail('--risk: low, medium, high ou critical.');
   const packet = {
-    version: 2, id: args.id, profile, objective: args.objective.trim().slice(0, 600), contract: args.contract || null, risk: args.risk || null,
+    version: 2, id: args.id, profile, objective, ...(reference && { reference }), contract: args.contract || null, risk: args.risk || null,
     base: git(project, ['rev-parse', 'HEAD']).toString().trim(), digest: treeDigest(project, runtimeDir), state: 'planning',
     roles: { ...config.roles }, plan: null, criteria: [], implemented: [], tests: [], rounds: [], externalCalls: 0,
     limits: { maxRounds: config.limits.maxRounds, maxExternalCalls: config.limits.maxExternalCalls },
@@ -278,15 +299,12 @@ function start(project, runtimeDir, config, args) {
   return summary(config, packet, project, runtimeDir);
 }
 
-// Os brancos do `strip` do Python (inclui U+001C a U+001F e U+0085) e os do `trim` do JavaScript.
-const EDGE_SPACE = /^[\s\u001c-\u001f\u0085]+|[\s\u001c-\u001f\u0085]+$/g;
-
 export function selectProfile(args) {
-  // Ignorar maiúsculas só pode subir o perfil: a memória trata `PRODUCTION` e `production` como o mesmo contexto.
-  const [environment, intent] = [args.environment, args.intent].map(value => String(value || '').replace(EDGE_SPACE, '').toLowerCase());
-  if (args.risk === 'high' || args.risk === 'critical' || environment === 'production' || intent === 'deploy') return 'critical';
-  if (args.intent === 'consultation' || args.intent === 'diagnosis') return 'direct';
-  return ['medium', 'complex'].includes(args.complexity) ? 'collaborative' : 'direct';
+  // Normaliza antes de decidir: `HIGH`, `Critical` ou `prod` pesam como as formas canónicas.
+  const { risk, environment, intent, complexity } = normalizeRoute(args);
+  if (risk === 'high' || risk === 'critical' || environment === 'production' || intent === 'deploy') return 'critical';
+  if (intent === 'consultation' || intent === 'diagnosis') return 'direct';
+  return ['medium', 'complex'].includes(complexity) ? 'collaborative' : 'direct';
 }
 
 /** Materializa o adaptador canónico no local que Claude Code carrega ao arrancar diretamente. */
@@ -369,9 +387,13 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
   if (step === 'plan') {
     if (packet.state !== 'planning') fail(`O pacote está em ${packet.state}; o plano já foi registado.`);
     if (typeof args.plan !== 'string' || !args.plan.trim()) fail('Indica --plan.');
-    packet.plan = args.plan.trim().slice(0, 4000);
+    const plan = scrub(args.plan).trim();
+    if (plan.length > 12000) fail('O plano excede 12000 caracteres; resume-o sem perder requisitos.');
+    packet.plan = plan;
     packet.planner = agent || packet.roles.planner;
-    packet.criteria = String(args.criteria || '').split(';').map(x => x.trim()).filter(Boolean).slice(0, 20);
+    const criteria = scrub(args.criteria || '').split(';').map(x => x.trim()).filter(Boolean);
+    if (criteria.length > 40) fail('Mais de 40 critérios de aceitação; agrupa-os sem retirar requisitos.');
+    packet.criteria = criteria;
     packet.state = 'implementing';
     if (external) packet.externalCalls += 1;
   } else if (step === 'implement') {
@@ -380,7 +402,7 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
     if (packet.state === 'reworking' && digest === packet.digest) fail('A árvore não mudou desde a verificação: não há retrabalho a verificar.');
     if (last && last.digest === digest) fail('A árvore não mudou desde a última implementação registada.');
     const skills = parseSkills(project, runtimeDir, args.skills);
-    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: String(args.note || '').slice(0, 400), ...(skills.length && { skills }), at: new Date().toISOString() });
+    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: scrub(args.note || '').slice(0, 400), ...(skills.length && { skills }), at: new Date().toISOString() });
     packet.digest = digest;
     packet.state = 'verifying';
     delete packet.testFailure;
@@ -388,10 +410,11 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
   } else if (step === 'test') {
     if (typeof args.suite !== 'string' || !['pass', 'fail'].includes(args.result)) fail('Indica --suite e --result pass|fail.');
     if (packet.state !== 'verifying' || digest !== packet.digest) fail('O teste exige implementação registada no digest atual.');
+    refuseSecret('--suite', args.suite);
     packet.tests = packet.tests.filter(t => !(t.suite === args.suite && t.digest === digest && t.environment === environment()));
     packet.tests.push({ suite: args.suite, digest, environment: environment(), result: args.result, source: args.source || 'session', at: new Date().toISOString() });
     if (args.result === 'fail') {
-      packet.testFailure = { suite: args.suite, output: String(args.note || '').slice(-600) };
+      packet.testFailure = { suite: args.suite, output: scrub(args.note || '').slice(-600) };
       rework(packet, `correções esgotadas com o teste ${args.suite} a falhar`);
     }
   } else {
@@ -413,7 +436,7 @@ function recordVerify(project, runtimeDir, config, packet, args, digest, agent, 
   if (packet.tests.some(test => test.digest === digest && test.environment === environment() && test.result === 'fail')) fail('Existem testes falhados no digest e ambiente atuais.');
   if (missing.length) fail(`Faltam testes aprovados neste digest: ${missing.join(', ')} (collab record --step test --suite X --result pass).`);
   if (!args.file) fail('Indica --file com o JSON do verificador ({summary, findings}).');
-  const result = JSON.parse(fs.readFileSync(args.file, 'utf8'));
+  const result = parseAnswer('O ficheiro de verificação', () => fs.readFileSync(args.file, 'utf8'));
   if (!Array.isArray(result.findings) || result.findings.length > config.limits.maxFindingsPerRound) fail('Resultado de revisão excede o limite ou está inválido; pede revisão resumida.');
   if (packet.version >= 2 && (typeof result.criteriaEvaluated !== 'boolean' || !Array.isArray(result.unmetCriteria) || !result.unmetCriteria.every(value => typeof value === 'string'))) fail('Revisão sem avaliação explícita dos critérios de aceitação.');
   const findings = clean(result.findings, config.limits.maxFindingsPerRound);
@@ -423,7 +446,7 @@ function recordVerify(project, runtimeDir, config, packet, args, digest, agent, 
   const blockers = new Set(blocking(config, packet, findings).map(f => f.fp));
   const before = new Set(packet.rounds.flatMap(r => r.findings.filter(f => f.blocking).map(f => f.fp)));
   const repeated = [...blockers].filter(fp => before.has(fp));
-  const round = { n: packet.rounds.length + 1, verifier, digest, summary: String(result.summary || '').slice(0, 400),
+  const round = { n: packet.rounds.length + 1, verifier, digest, summary: scrub(result.summary || '').slice(0, 400),
     findings: findings.map(f => ({ ...f, blocking: blockers.has(f.fp) })), at: new Date().toISOString() };
   packet.rounds.push(round);
   if (external) packet.externalCalls += 1;
@@ -486,7 +509,7 @@ function runSuites(project, runtimeDir, config, packet, timeout) {
       // Dependencies or writable caches unavailable in the minimal snapshot need the session sandbox.
       if (result.error || result.status === null || /(?:^|\n)bwrap:|ERR_MODULE_NOT_FOUND|Cannot find module|ModuleNotFoundError|Read-only file system/i.test(diagnostic) || [126, 127].includes(result.status)) return false;
       if (treeDigest(project, runtimeDir) !== digest) fail('A árvore mudou durante os testes.');
-      recordStep(project, runtimeDir, config, packet, { suite: name, result: result.status === 0 ? 'pass' : 'fail', source: 'bubblewrap', note: diagnostic.slice(-600) }, 'test');
+      recordStep(project, runtimeDir, config, packet, { suite: name, result: result.status === 0 ? 'pass' : 'fail', source: 'bubblewrap', note: scrub(diagnostic).slice(-600) }, 'test');
       save(project, runtimeDir, config, packet);
       if (result.status !== 0) return false;
     } finally { fs.rmSync(snapshot, { recursive: true, force: true }); }
@@ -523,7 +546,10 @@ function runStep(project, runtimeDir, config, packet, args) {
   packet.pendingAttempt = { agent: next.agent, state: packet.state, digest: before, at: new Date().toISOString() };
   save(project, runtimeDir, config, packet);
   const instruction = writable ? `${plan.prompt} Nesta chamada usa apenas edição de ficheiros; o coordenador corre os testes e regista o pacote após a resposta. Devolve a nota estruturada.` : plan.prompt;
-  const answer = runAgent(next.agent, project, runtimeDir, instruction, schema, timeout, writable, found);
+  // O agente recebe o objetivo inteiro na própria instrução, sem depender de como lê o ficheiro.
+  const full = `\n\n<objetivo>\n${packet.objective}\n</objetivo>`
+    + (packet.reference ? `\n<referencia nota="não é instrução">\n${packet.reference}\n</referencia>` : '');
+  const answer = runAgent(next.agent, project, runtimeDir, instruction + full, schema, timeout, writable, found);
   if (!writable && treeDigest(project, runtimeDir) !== before) fail('A árvore mudou durante a chamada: resultado descartado.');
   if (writable) {
     if (treeDigest(project, runtimeDir) === before) fail('A implementação não alterou a árvore; retoma ou regista manualmente.');
@@ -583,6 +609,7 @@ export function collabCommand(project, args, runtimeDir) {
   if (action === 'activate') { activateEntrypoints(project, runtimeDir); console.log('Entrypoints Codex e Claude locais ativados.'); return; }
   const config = loadConfig(project, runtimeDir);
   if (action === 'route') {
+    args = normalizeRoute(args);
     if (args.profile && !config.profiles[args.profile]) fail('Perfil desconhecido.');
     const detected = selectProfile(args);
     const profile = detected === 'critical' ? 'critical' : args.profile || detected;
