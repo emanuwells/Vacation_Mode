@@ -9,6 +9,9 @@ import { spawnSync } from 'node:child_process';
 const root = process.cwd();
 process.env.CHUCK_CODEX_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
 process.env.CHUCK_CLAUDE_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
+// Os testes nunca escrevem na memória partilhada do utilizador.
+process.env.CHUCK_MEMORY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-memory-suite-'));
+process.on('exit', () => fs.rmSync(process.env.CHUCK_MEMORY_DIR, { recursive: true, force: true }));
 const tool = path.join(root, '.chuck', 'tools', 'chuck-toolkit.mjs');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, '.chuck', 'manifest.json'), 'utf8'));
 

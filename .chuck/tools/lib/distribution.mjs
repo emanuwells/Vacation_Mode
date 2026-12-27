@@ -27,7 +27,7 @@ export function distributable(relative, directory = false) {
   if (/\.(?:pem|key|p12|pfx|db|sqlite3?|dump|log|zip|tgz|pyc|pyo)$/i.test(name)) return false;
   if (/^(?!templates\/secrets(?:\/|$)).*(?:^|\/)secrets?(?:\/|$)/i.test(name)) return false;
   if (directory) return true;
-  if (name.startsWith('extensions/') && !/^(?:extensions\/(?:README\.md|registry\.json)|extensions\/hooks\/safe-output-hygiene\/(?:hook\.json|handler\.mjs))$/.test(name)) return false;
+  if (name.startsWith('extensions/') && !/^(?:extensions\/(?:README\.md|registry\.json)|extensions\/hooks\/(?:safe-output-hygiene|memory-recall)\/(?:hook\.json|handler\.mjs))$/.test(name)) return false;
   if (/^integrations\/LOCK\.json$/i.test(name)) return false;
   return true;
 }

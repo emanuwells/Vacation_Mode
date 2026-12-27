@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -48,20 +49,57 @@ def _enough(coordinator, request_id, current):
         return False
 
 
+def occurrence(request_id, packet):
+    """A referência de um pacote concreto: o mesmo identificador pode servir outro noutra worktree."""
+    born = packet.get("uid") or "%s|%s" % (packet.get("createdAt"), packet.get("base"))
+    return "%s#%s" % (request_id, hashlib.sha256(born.encode("utf-8")).hexdigest()[:8])
+
+
+def _same_occurrence(owner, request_id, cited):
+    """As provas antigas não levam sufixo; as outras só valem para o pacote que as produziu."""
+    packet_file = getattr(owner, "packet_file", None)
+    if not cited or packet_file is None:
+        return True
+    try:
+        stored = json.loads(packet_file(request_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return occurrence(request_id, stored) == "%s#%s" % (request_id, cited)
+
+
 def still_valid(coordinator, item):
     """Um sucesso aprendido pelo grafo só é facto se alguma das revisões citadas for a da árvore atual."""
-    found = [match for match in (re.match(r"collab:(\S+) revisão no digest (\w+)(?: pacote ?(\w*))?", reference)
+    found = [match for match in (re.match(r"collab:([^\s#]+)(?:#(\w+))? revisão no digest (\w+)(?: pacote ?(\w*))?", reference)
                                  for reference in item.get("evidence") or []) if match]
     for match in found:
-        try:
-            current = coordinator.status(match.group(1))
-        except (RuntimeError, OSError, ValueError):
-            continue
-        if (current["state"] == "done" and str(current.get("digest") or "").startswith(match.group(2))
-                and str(current.get("identity") or "")[:12] == (match.group(3) or "")
-                and _enough(coordinator, match.group(1), current)):
-            return True
+        # Pode haver pacotes homónimos noutras worktrees: conta o que tiver a identidade citada.
+        for owner in _owners(coordinator, match.group(1)):
+            try:
+                current = owner.status(match.group(1))
+            except (RuntimeError, OSError, ValueError):
+                continue
+            if (current["state"] == "done" and str(current.get("digest") or "").startswith(match.group(3))
+                    and str(current.get("identity") or "")[:12] == (match.group(4) or "")
+                    and _same_occurrence(owner, match.group(1), match.group(2))
+                    and _enough(owner, match.group(1), current)):
+                return True
     return not found
+
+
+def _owners(coordinator, request_id):
+    """Os checkouts que guardam um pacote com este id. Outra worktree só serve se ambas estiverem limpas no
+    mesmo commit."""
+    packet_file = getattr(coordinator, "packet_file", None)
+    if packet_file is None or packet_file(request_id).is_file():
+        yield coordinator
+    if packet_file is None:
+        return
+    here = coordinator.clean_head()
+    for tree in coordinator.worktrees() if here else []:
+        other = Coordinator(tree, coordinator.runtime)
+        if (other.root.resolve() != coordinator.root.resolve() and other.packet_file(request_id).is_file()
+                and other.clean_head() == here):
+            yield other
 
 
 class Coordinator:
@@ -73,7 +111,9 @@ class Coordinator:
     def _call(self, *args):
         result = subprocess.run(["node", self.runtime + "/tools/chuck-toolkit.mjs", "collab", *args, "--project", "."],
                                 cwd=str(self.root), capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", timeout=960)
+                                errors="replace", timeout=960,
+                                # O grafo já consulta e regista a memória: o collab não repete.
+                                env=dict(os.environ, CHUCK_MEMORY_CALLER="graph"))
         start = result.stdout.find("{")
         if result.returncode not in (0, 3) or start < 0:
             lines = (result.stderr or result.stdout).strip().splitlines()
@@ -117,12 +157,34 @@ class Coordinator:
         result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.root), capture_output=True, text=True)
         return result.stdout.strip()[:12] if result.returncode == 0 else None
 
+    def _lines(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, text=True, encoding="utf-8",
+                                errors="replace")
+        return result.stdout.splitlines() if result.returncode == 0 else None
+
+    def clean_head(self):
+        """O commit atual, só quando não há nada por guardar."""
+        return self.head() if self._lines("status", "--porcelain") == [] else None
+
+    def worktrees(self):
+        return [line[9:] for line in self._lines("worktree", "list", "--porcelain") or []
+                if line.startswith("worktree ")]
+
     def _origin(self, request_id):
         return self.root / self.runtime / "state" / "graph" / "requests" / (request_id + ".json")
 
     def route_of(self, request_id):
-        """Sem o ficheiro de origem não se sabe o que foi pedido: falha, em vez de assumir um pedido vazio."""
-        return json.loads(self._origin(request_id).read_text(encoding="utf-8")).get("route") or {}
+        """A rota do pedido original: a do grafo ou, num pacote aberto diretamente, a que o `collab start` guardou.
+
+        Sem nenhuma não se sabe o que foi pedido: falha, em vez de assumir um pedido vazio."""
+        origin = self._origin(request_id)
+        if origin.is_file():
+            return json.loads(origin.read_text(encoding="utf-8")).get("route") or {}
+        packet = json.loads(self.packet_file(request_id).read_text(encoding="utf-8"))
+        route = packet.get("route")
+        if packet.get("caller") == "graph" or not isinstance(route, dict):
+            raise ValueError("Falta o registo da origem do pedido")
+        return route
 
     def _same_request(self, request_id, stored, base, route, domain):
         """O objetivo original fica guardado à parte: o texto enviado pode levar referências acrescentadas."""
@@ -147,7 +209,7 @@ class Coordinator:
                     or any((stored.get(name) or None) != (route.get(name) or None) for name in ("contract", "risk"))):
                 raise ValueError("Já existe um pacote %s de outro pedido; usa outro --id" % request_id)
         else:
-            args = ["start", "--id", request_id]
+            args = ["start", "--id", request_id] + ([] if domain == "geral" else ["--domain", domain])
             for name, value in sorted(route.items()):
                 for item in value if isinstance(value, list) else [value]:
                     args += ["--" + name, item]

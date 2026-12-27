@@ -44,3 +44,5 @@ Vacation_Mode_EF.js
 
 # Modelos genéricos do runtime Chuck (sem valores reais).
 !.chuck/templates/.env.example
+/.codex/hooks.json
+/.codex/hooks.json.chuck-backup-*

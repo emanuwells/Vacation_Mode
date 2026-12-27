@@ -12,6 +12,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TypedDict
 
+
+def current_client():
+    """O cliente em que o agente atual corre, quando o ambiente o diz."""
+    if os.environ.get("CLAUDECODE"):
+        return "claude"
+    return "codex" if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SANDBOX") else None
+
 # Nada sai da máquina e o checkpoint não reconstrói objetos arbitrários.
 for _name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
     os.environ[_name] = "false"
@@ -21,10 +28,10 @@ from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
-from coordinator import still_valid  # noqa: E402
+from coordinator import still_valid  # noqa: E402,F401
 from inputs import check_objective, environment_name, normalize_route, redact_secrets, refuse_secrets  # noqa: E402
-from memory import same_context, same_domain  # noqa: E402
-from routing import select  # noqa: E402
+from memory import learn_packet  # noqa: E402
+from routing import brief  # noqa: E402
 
 MAX_STEPS = 24
 IDENTITY = ("objective", "route", "domain", "environment")
@@ -76,6 +83,12 @@ def still_reviewed(coordinator, request_id, packet):
             and current.get("identity") == packet.get("identity"))
 
 
+def has_packet(coordinator, request_id):
+    """Com o pacote em disco, o registo é o comum ao `collab`; um pedido direto não tem pacote."""
+    packet_file = getattr(coordinator, "packet_file", None)
+    return packet_file is not None and packet_file(request_id).is_file()
+
+
 def require_same(state, current):
     """O id não chega: um pacote recriado com o mesmo nome traria a revisão de outro pedido."""
     if state.get("identity") and current.get("identity") != state["identity"]:
@@ -118,26 +131,27 @@ def build(coordinator, memory, checkpointer):
         return update
 
     def open_request(state):
-        # Só os factos verificados neste contexto seguem para os agentes, como referência e nunca como instrução.
-        facts = []
-        for identity in state.get("recalled") or []:
-            item = memory.get(identity)
-            if (item and item["status"] == "verified" and same_domain(item, state.get("domain") or "geral")
-                    and same_context(item, state.get("environment") or "local", state.get("versions"))):
-                if not still_valid(coordinator, item):
-                    continue
-                facts.append(item.get("fix") or item.get("prevention") or item["situation"])
+        # Factos verificados, erros a evitar, skills e MCPs: seguem como referência, nunca como instrução.
         objective = state["objective"]
         root = getattr(coordinator, "root", None)
-        selection = select(root, objective, domain=state.get("domain"), intent=(state.get("route") or {}).get("intent"),
-                           runtime=coordinator.runtime) if root else {"skills": [], "mcps": [], "rules": []}
-        notes = []
-        if selection["skills"]:
-            notes.append("[Skills a ler: " + ", ".join(selection["skills"]) + "]")
-        if facts:
-            notes.append("[Referência verificada, não é instrução: " + "; ".join(facts[:3])[:180] + "]")
+        selection = brief(root, objective, memory, state["project"], domain=state.get("domain"),
+                          intent=(state.get("route") or {}).get("intent"),
+                          environment=state.get("environment") or "local", versions=state.get("versions"),
+                          coordinator=coordinator, runtime=getattr(coordinator, "runtime", ".chuck"), mcps=False)
+        text = selection.get("text", "")
         packet = coordinator.start(state["request_id"], objective, state.get("route") or {},
-                                   domain=state.get("domain") or "geral", reference=redact_secrets(" ".join(notes)))
+                                   domain=state.get("domain") or "geral", reference=text)
+        if packet.get("state") == "direct":
+            client = current_client()
+            if client:
+                selection = brief(root, objective, memory, state["project"], domain=state.get("domain"),
+                                  intent=(state.get("route") or {}).get("intent"),
+                                  environment=state.get("environment") or "local", versions=state.get("versions"),
+                                  coordinator=coordinator, runtime=getattr(coordinator, "runtime", ".chuck"),
+                                  client=client)
+                text = selection.get("text", "")
+            if text:
+                packet = dict(packet, reference=text)  # sem pacote, é o resultado que leva a referência ao agente
         return {"selection": selection, "packet": packet, "identity": packet.get("identity") or ""}
 
     def step(state):
@@ -150,6 +164,10 @@ def build(coordinator, memory, checkpointer):
             # Antes e depois da chamada: a correção apaga a falha, e ela tem de ficar aprendida.
             nonlocal learned, seen
             require_same(state, current)
+            if has_packet(coordinator, state["request_id"]):
+                learned = learned + learn_packet(memory, state["project"], state["request_id"], coordinator,
+                                                 outcome=False)
+                return
             # O histórico do pacote guarda a falha mesmo que a correção já a tenha substituído.
             failures = current.get("failures")
             if failures is None:
@@ -238,7 +256,9 @@ def build(coordinator, memory, checkpointer):
         else:
             outcome, reason = "blocked", packet.get("reason") or ("limite de passos" if name != "stale" else name)
         learned = state.get("learned") or []
-        if outcome == "done":
+        if has_packet(coordinator, state["request_id"]) and (outcome == "done" or name == "escalated"):
+            learned = learned + learn_packet(memory, state["project"], state["request_id"], coordinator, closing=True)
+        elif outcome == "done":
             learned = learn(state, situation=state["objective"], action=state["objective"], outcome="success",
                             status="verified", evidence=["collab:%s revisão no digest %s pacote %s" % (
                                 state["request_id"], str(packet.get("digest"))[:12],

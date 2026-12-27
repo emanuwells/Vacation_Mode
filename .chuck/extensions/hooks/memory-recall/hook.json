@@ -1,0 +1,12 @@
+{
+  "name": "memory-recall",
+  "description": "Entrega ao agente, nos pedidos que o routing reconhece ou com corpo, as aprendizagens, skills e MCPs relevantes (graph brief). Sem LLM nem rede.",
+  "enabled": true,
+  "events": [
+    "UserPromptSubmit"
+  ],
+  "handler": "handler.mjs",
+  "priority": 500,
+  "timeoutMs": 20000,
+  "failureMode": "warn"
+}

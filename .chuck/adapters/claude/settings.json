@@ -87,6 +87,18 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.chuck/extensions/hooks/memory-recall/handler.mjs\" --client claude",
+            "shell": "bash",
+            "timeout": 20
+          }
+        ]
+      }
     ]
   }
 }

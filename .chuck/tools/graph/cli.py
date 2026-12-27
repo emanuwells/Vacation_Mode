@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -13,8 +14,8 @@ sys.path.insert(0, str(HERE))
 
 from coordinator import Coordinator, still_valid  # noqa: E402
 from inputs import check_objective, normalize_route  # noqa: E402
-from memory import STATUSES, Memory  # noqa: E402
-from routing import select  # noqa: E402
+from memory import STATUSES, learn_packet, open_memory  # noqa: E402
+from routing import brief, select  # noqa: E402
 
 DEGRADED = ("LangGraph indisponível: modo degradado. A memória funciona; o grafo não corre nem retoma. "
             "Instala com `graph setup` ou segue com `collab`.")
@@ -82,11 +83,32 @@ def parser():
             command.add_argument("--approve-digest")
             command.add_argument("--reference")
     skills = commands.add_parser("skills")
-    skills.add_argument("objective")
+    skills.add_argument("objective", nargs="?")
+    skills.add_argument("--file", help="Objetivo num ficheiro; `-` lê da entrada")
     skills.add_argument("--domain")
     skills.add_argument("--intent")
+    skills.add_argument("--check", action="store_true", help="Confirma que os MCPs configurados respondem")
+    skills.add_argument("--client", choices=("claude", "codex"), help="Só os MCPs deste cliente")
     record = commands.add_parser("record")
-    record.add_argument("--file", type=Path, required=True)
+    record.add_argument("--file", help="JSON com a aprendizagem; `-` lê da entrada")
+    for name in ("situation", "action", "outcome", "result", "cause", "fix", "prevention", "limitations", "domain",
+                 "scope", "status"):
+        record.add_argument("--" + name)
+    record.add_argument("--evidence", action="append")
+    short = commands.add_parser("brief", help="Aprendizagens, skills e MCPs para um pedido")
+    short.add_argument("objective", nargs="?")
+    short.add_argument("--file", help="Objetivo num ficheiro; `-` lê da entrada")
+    short.add_argument("--domain")
+    short.add_argument("--intent")
+    short.add_argument("--target-environment", default="local")
+    short.add_argument("--no-memory", action="store_true", help="Só skills e MCPs, sem aprendizagens")
+    short.add_argument("--client", choices=("claude", "codex"), help="Cliente que vai usar a resposta")
+    short.add_argument("--limit", type=int, default=1000, help="Tamanho máximo do texto")
+    short.add_argument("--no-mcps", action="store_true", help="Os MCPs são indicados à parte, por cliente")
+    short.add_argument("--relevant-only", action="store_true",
+                       help="Não devolve nada se o routing não reconhecer o pedido e ele for curto")
+    learn = commands.add_parser("learn", help="Regista o que um pacote collab ensinou")
+    learn.add_argument("--id", required=True)
     recall = commands.add_parser("recall")
     recall.add_argument("query")
     recall.add_argument("--domain")
@@ -101,6 +123,10 @@ def parser():
     return top
 
 
+def read(source):
+    return sys.stdin.buffer.read().decode("utf-8") if source == "-" else Path(source).read_text(encoding="utf-8")
+
+
 def run(argv):
     args = parser().parse_args(argv)
     root, state = paths(args.project)
@@ -111,24 +137,48 @@ def run(argv):
         return {"python": sys.version.split()[0], "langgraph": found, "mode": "graph" if found else "degraded",
                 **({} if found else {"note": DEGRADED})}
     if args.command == "skills":
-        return select(root, args.objective, domain=args.domain, intent=args.intent)
-    memory = Memory(state / "learnings.sqlite3")
+        objective = read(args.file) if args.file else args.objective
+        if not objective:
+            raise ValueError("Indica o objetivo")
+        return select(root, objective, domain=args.domain, intent=args.intent, probe=args.check,
+                      client=args.client)
+    if args.command == "brief":
+        objective = read(args.file) if args.file else args.objective
+        if not objective:
+            raise ValueError("Indica o objetivo")
+        memory, project = None, ""
+        if not args.no_memory:
+            try:
+                memory, project = open_memory(root)
+            except (OSError, sqlite3.Error):
+                pass  # sem memória, as skills e os MCPs seguem na mesma
+        return brief(root, objective, memory, project, domain=args.domain, intent=args.intent,
+                     environment=args.target_environment, versions={"head": head(root)}, coordinator=Coordinator(root),
+                     client=args.client, relevant_only=args.relevant_only, limit=max(0, args.limit),
+                     mcps=not args.no_mcps)
+    memory, project = open_memory(root)
     if args.command == "record":
-        entry = json.loads(args.file.read_text(encoding="utf-8"))
-        entry.setdefault("project", root.name)
+        entry = json.loads(read(args.file)) if args.file else {
+            name: getattr(args, name) for name in ("situation", "action", "outcome", "result", "cause", "fix",
+                                                   "prevention", "limitations", "domain", "scope", "status",
+                                                   "evidence") if getattr(args, name) is not None}
+        entry["project"] = project  # a origem é sempre a do repositório atual
+        entry.setdefault("domain", "geral")
         entry.setdefault("versions", {"head": head(root)})
         return memory.record(entry)
+    if args.command == "learn":
+        return {"learned": learn_packet(memory, project, args.id, Coordinator(root))}
     if args.command == "recall":
-        found = memory.recall(root.name, args.query, domain=args.domain, environment=args.target_environment,
+        found = memory.recall(project, args.query, domain=args.domain, environment=args.target_environment,
                               versions={"head": head(root)})
         coordinator = Coordinator(root)
         for item in found["use"] + found["rejected"]:
             item["fact"] = item["fact"] and still_valid(coordinator, item)
         return found
     if args.command == "mark":
-        return memory.set_status(args.id, args.status, args.reason)
+        return memory.set_status(args.id, args.status, args.reason, project)
     if args.command == "forget":
-        memory.forget(args.id, args.reason)
+        memory.forget(args.id, args.reason, project)
         return {"forgotten": args.id}
     if not langgraph_version():
         return {"outcome": "degraded", "reason": DEGRADED}
@@ -149,7 +199,7 @@ def run(argv):
         objective = check_objective(args.objective)
         if args.test:
             route["test"] = args.test
-        initial = {"project": root.name, "objective": objective, "route": route,
+        initial = {"project": project, "objective": objective, "route": route,
                    "environment": route.get("environment") or "local", "execute": args.execute, "domain": args.domain,
                    "versions": {"head": head(root)}, "retry_reason": args.retry_reason or ""}
     elif args.approve_digest:

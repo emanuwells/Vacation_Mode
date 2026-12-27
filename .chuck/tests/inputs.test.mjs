@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { MAX_OBJECTIVE_BYTES, normalizeRoute, redactSecrets, hasSecret, checkObjective } from '../tools/lib/inputs.mjs';
 import { selectProfile } from '../tools/lib/collab.mjs';
 
+// Os testes nunca escrevem na memória partilhada do utilizador.
+process.env.CHUCK_MEMORY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-memory-suite-'));
+process.on('exit', () => fs.rmSync(process.env.CHUCK_MEMORY_DIR, { recursive: true, force: true }));
+
 const toolkit = fileURLToPath(new URL('../../', import.meta.url));
 // Fictícios, montados em execução para não parecerem segredos ao scanner.
 const FAKE = 'Ficticio' + '-9f3Kq7';

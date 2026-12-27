@@ -135,7 +135,8 @@ test('distribuição offline usa runtime, configuração Claude gerada e estado 
   const destination = path.join(parent, 'distribuicao');
   const result = spawnSync(process.execPath, [tool, 'pack', destination, '--apply'], {encoding:'utf8'});
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fs.readdirSync(destination).sort(), ['.chuck', '.claude', '.gitignore', 'AGENTS.md']);
+  assert.deepEqual(fs.readdirSync(destination).sort(), ['.chuck', '.claude', '.codex', '.gitignore', 'AGENTS.md']);
+  assert.match(fs.readFileSync(path.join(destination, '.codex/hooks.json'), 'utf8'), /memory-recall\/handler\.mjs.*--client codex/);
   const runtime = path.join(destination, '.chuck');
   assert.equal(fs.existsSync(path.join(runtime, 'adapters/claude/settings.executor.json')), false);
   assert.equal(fs.existsSync(path.join(runtime, 'history')), false);

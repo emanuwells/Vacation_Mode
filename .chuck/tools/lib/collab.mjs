@@ -12,11 +12,12 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 const STEPS = ['plan', 'implement', 'test', 'verify'];
 const AGENTS = ['codex', 'claude'];
 const VERIFY_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['summary', 'criteriaEvaluated', 'unmetCriteria', 'findings'],
+  type: 'object', additionalProperties: false, required: ['summary', 'criteriaEvaluated', 'unmetCriteria', 'findings', 'appliedMcps'],
   properties: {
     summary: { type: 'string' },
     criteriaEvaluated: { type: 'boolean' },
     unmetCriteria: { type: 'array', items: { type: 'string' } },
+    appliedMcps: { type: 'array', items: { type: 'string' } },
     findings: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['severity', 'material', 'file', 'line', 'message', 'recommendation'],
       properties: { severity: { type: 'string', enum: SEVERITIES }, file: { type: 'string' }, line: { type: ['integer', 'null'] },
@@ -24,7 +25,12 @@ const VERIFY_SCHEMA = {
         message: { type: 'string' }, recommendation: { type: 'string' } } } }
   }
 };
-const IMPLEMENT_SCHEMA = { type: 'object', additionalProperties: false, required: ['note'], properties: { note: { type: 'string' } } };
+const IMPLEMENT_SCHEMA = { type: 'object', additionalProperties: false, required: ['note', 'skills', 'mcps'], properties: {
+  note: { type: 'string' },
+  skills: { type: 'array', items: { type: 'string' } },
+  mcps: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'call', 'evidence'],
+    properties: { name: { type: 'string' }, call: { type: 'string' }, evidence: { type: 'string' } } } }
+} };
 const PLAN_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['plan', 'criteria'],
   properties: { plan: { type: 'string' }, criteria: { type: 'array', items: { type: 'string' } } }
@@ -159,7 +165,7 @@ export function promptFor(config, packet, project, runtimeDir) {
   } else if (packet.state === 'reworking') {
     const open = currentRound(packet)?.findings.filter(f => f.blocking).slice(0, 5).map(f => `${f.file}: ${f.message.slice(0, 80)}`).join('; ');
     text = `Lê ${file}. Papel: implementador, ronda ${packet.rounds.length}. Corrige só estes findings bloqueantes: ${open}. Repete só os testes afetados. ${rules}`;
-  } else if (packet.state === 'verifying') text = `Lê ${file}. Papel: verificador independente, só de leitura. Revê o diff Git face à base, todos os critérios e testes registados. Regista criteriaEvaluated e unmetCriteria; material=true para erros materiais, qualquer severidade. Skills declaradas sem trabalho correspondente vão para unmetCriteria. Devolve findings com ficheiro, linha e recomendação. ${rules}`;
+  } else if (packet.state === 'verifying') text = `Lê ${file}. Papel: verificador independente, só de leitura. Revê o diff Git face à base, todos os critérios e testes registados. Regista criteriaEvaluated e unmetCriteria; material=true para erros materiais, qualquer severidade. Skills e MCPs declarados sem trabalho correspondente vão para unmetCriteria; appliedMcps: só os MCPs cujo resultado vês usado. Devolve findings com ficheiro, linha e recomendação. ${rules}`;
   else text = `Pacote ${packet.id} em ${packet.state}. Sem passo seguinte automático.`;
   if (words(text).length > config.limits.promptWords) fail('Prompt acima do limite de palavras.');
   return text;
@@ -172,6 +178,24 @@ function parseSkills(project, runtimeDir, value) {
     if (!/^[a-z0-9-]{1,64}$/.test(name) || !fs.existsSync(path.join(project, runtimeDir, 'skills', name, 'SKILL.md'))) fail(`Skill desconhecida: ${name}.`);
   }
   return names;
+}
+
+/** MCPs chamados pelo implementador: nome, chamada e evidência do que foi usado. «Aplicado» é o verificador que o diz.
+ * Aceita a lista, o JSON da lista ou o caminho de um ficheiro com ele. */
+function parseMcps(value) {
+  if (value === undefined || value === '') return [];
+  let list = value;
+  if (typeof value === 'string') {
+    const text = value.trim().startsWith('[') ? value : fs.existsSync(value) ? fs.readFileSync(value, 'utf8') : '';
+    try { list = JSON.parse(text); } catch { fail('--mcps é uma lista JSON de {name, call, evidence}, ou o ficheiro que a tem.'); }
+  }
+  if (!Array.isArray(list) || list.length > 20) fail('--mcps é uma lista de até 20 chamadas.');
+  return list.map(item => {
+    const { name, call, evidence } = item || {};
+    if (typeof name !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(name)) fail(`MCP inválido: ${name}.`);
+    if (![call, evidence].every(text => typeof text === 'string' && text.trim())) fail(`O MCP ${name} exige a chamada feita e a evidência do que foi usado.`);
+    return { name, call: scrub(call).slice(0, 200), evidence: scrub(evidence).slice(0, 200) };
+  });
 }
 
 function roleFor(config, packet) {
@@ -249,7 +273,7 @@ function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable,
       const answer = path.join(tmp, 'answer.json');
       fs.writeFileSync(schemaFile, JSON.stringify(schema));
       const result = spawnSync(found.invocation.binary, [...found.invocation.prefix, 'exec', '--ephemeral', '--sandbox', writable ? 'workspace-write' : 'read-only', '--output-schema', schemaFile, '--output-last-message', answer, '-'],
-        { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: codexEnvironment() });
+        { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: { ...codexEnvironment(), CHUCK_REFERENCE_SENT: '1' } });
       if (result.error || result.status !== 0) fail(`Codex não concluiu (${failureReason(result)}); o passo fica pendente.`);
       return parseAnswer('Codex', () => fs.readFileSync(answer, 'utf8'));
     }
@@ -257,13 +281,73 @@ function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable,
     if (!fs.existsSync(settings)) fail('Falta o adaptador Claude (settings.json); sem proteções não há chamada.');
     const tools = writable ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob';
     const result = spawnSync(found.invocation.binary, [...found.invocation.prefix, '--print', '--settings', settings, '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--tools', tools, '--allowedTools', tools, '--permission-mode', writable ? 'acceptEdits' : 'default', '--no-session-persistence'],
-      { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: claudeEnvironment() });
+      { cwd: project, input: prompt, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: { ...claudeEnvironment(), CHUCK_REFERENCE_SENT: '1' } });
     if (result.error || result.status !== 0) fail(`Claude Code não concluiu (${failureReason(result)}); o passo fica pendente.`);
     const data = parseAnswer('Claude Code', () => result.stdout);
     if (data.is_error || !data.structured_output) fail('Claude Code devolveu um erro.');
     return data.structured_output;
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
+
+// ---- memória ---------------------------------------------------------------------------------
+/** Consulta ou regista a memória do projeto (`graph brief|learn`). É um apoio: se falhar, a colaboração segue. */
+function memory(project, runtimeDir, args, input) {
+  const script = path.join(project, runtimeDir, 'tools', 'graph', 'cli.py');
+  // Com a memória desligada, o `brief` continua a indicar skills e MCPs; nada se lê nem se escreve.
+  const off = process.env.CHUCK_MEMORY === 'off';
+  if ((off && !['brief', 'skills'].includes(args[0])) || !fs.existsSync(script)) return null;
+  if (off && args[0] === 'brief') args = [...args, '--no-memory'];
+  const pythons = process.env.CHUCK_GRAPH_PYTHON ? [process.env.CHUCK_GRAPH_PYTHON]
+    : process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  for (const python of pythons) {
+    const child = spawnSync(python, ['-B', script, '--project', project, ...args], { cwd: project, input, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 });
+    if (child.error?.code === 'ENOENT') continue;
+    if (child.error || child.status !== 0) return null;
+    try { return JSON.parse(child.stdout); } catch { return null; }
+  }
+  return null;
+}
+
+/** Aprendizagens, skills e MCPs do pedido. O grafo já os envia: não se repetem. */
+function briefing(project, runtimeDir, args, objective, options = []) {
+  if (process.env.CHUCK_MEMORY_CALLER === 'graph' || !objective) return '';
+  const context = [['--intent', args.intent], ['--domain', args.domain], ['--target-environment', args.environment]]
+    .flatMap(([option, value]) => typeof value === 'string' && value ? [option, value] : []);
+  return memory(project, runtimeDir, ['brief', '--file', '-', ...context, ...options], objective)?.text || '';
+}
+
+/** O cliente em que o agente atual corre, quando o ambiente o diz. */
+const currentClient = () => process.env.CLAUDECODE ? 'claude' : process.env.CODEX_THREAD_ID || process.env.CODEX_SANDBOX ? 'codex' : null;
+
+/** Os MCPs que o routing pede, vistos do cliente do agente que vai trabalhar: um não tem os do outro. */
+function clientMcps(project, runtimeDir, packet, agent, check) {
+  const context = [['--domain', packet.domain], ['--intent', packet.route?.intent]].flatMap(([option, value]) => value ? [option, value] : []);
+  const found = memory(project, runtimeDir, ['skills', '--client', agent, ...(check ? ['--check'] : []), ...context, '--file', '-'], packet.objective);
+  const states = (found?.mcps || []).slice(0, 3).map(mcp => `${mcp.name} ${mcp.available === true ? 'disponível'
+    : !mcp.configured ? `não configurado, usa ${mcp.alternative}`
+      : mcp.available === false ? `indisponível, usa ${mcp.alternative}` : `configurado sem confirmação, se falhar ${mcp.alternative}`}`);
+  return states.length ? `\n<mcps cliente="${agent}">\n${states.join('; ')}\n</mcps>` : '';
+}
+
+const shortHead = project => git(project, ['rev-parse', '--short=12', 'HEAD']).toString().trim();
+
+/** Um pedido direto não tem pacote: o desfecho declarado, com a sua evidência, vai para a memória. */
+function directResult(project, runtimeDir, args) {
+  const objective = checkObjective(typeof args['objective-file'] === 'string' ? fs.readFileSync(args['objective-file'], 'utf8') : args.objective);
+  if (!['pass', 'fail'].includes(args.result)) fail('Indica --result pass|fail.');
+  if (typeof args.evidence !== 'string' || !args.evidence.trim()) fail('Indica --evidence: o teste, o diff ou a observação que o mostra.');
+  const summary = objective.replace(/\s+/g, ' ').slice(0, 300);
+  // Um sucesso sem a correção, ou uma falha sem a causa, não ensina nada a quem vier depois.
+  const field = args.result === 'pass' ? 'fix' : 'cause';
+  if (typeof args[field] !== 'string' || !args[field].trim()) fail(`Indica --${field}: ${field === 'fix' ? 'o que resolveu' : 'porque falhou'}.`);
+  const [explained, prevention] = [args[field], args.prevention].map(value => scrub(typeof value === 'string' ? value : '').slice(0, 400));
+  const entry = { situation: summary, action: objective, outcome: args.result === 'pass' ? 'success' : 'failure', evidence: [scrub(args.evidence).slice(0, 300)],
+    [field]: explained, ...(prevention && { prevention }),
+    ...(typeof args.domain === 'string' && { domain: args.domain }), ...(typeof args.environment === 'string' && { environment: args.environment }) };
+  return { recorded: memory(project, runtimeDir, ['record', '--file', '-'], JSON.stringify(entry))?.id || null };
+}
+
+const LEARNS = ['done', 'escalated', 'reworking'];
 
 // ---- comandos --------------------------------------------------------------------------------
 function start(project, runtimeDir, config, raw) {
@@ -274,20 +358,38 @@ function start(project, runtimeDir, config, raw) {
   // Sem orçamento, o perfil mantém-se: a verificação fica pendente em vez de ser dispensada.
   const profile = operational ? 'critical' : requested;
   if (!config.profiles[profile]) fail(`Perfil desconhecido: ${profile}. Usa ${Object.keys(config.profiles).join(', ')}.`);
-  if (!config.profiles[profile].packet) return { profile, packet: false, next: 'implementa e testa; sem pacote nem chamadas externas.' };
+  if (!config.profiles[profile].packet) {
+    // Um pedido direto também começa pelo que já se sabe.
+    const asked = typeof args['objective-file'] === 'string' ? fs.readFileSync(args['objective-file'], 'utf8') : args.objective;
+    const client = currentClient();
+    const known = briefing(project, runtimeDir, args, typeof asked === 'string' ? asked : '', client ? ['--client', client] : ['--no-mcps']);
+    return { profile, packet: false, next: 'implementa e testa; sem pacote nem chamadas externas. No fim: collab record --step result --result pass|fail --objective "..." --evidence "..." --fix "..." (pass) ou --cause "..." (fail) [--prevention "..."].',
+      ...(known && { reference: known }) };
+  }
   const file = packetFile(project, runtimeDir, args.id);
   if (fs.existsSync(file)) fail(`O pacote ${args.id} já existe; usa collab status.`);
   const objective = checkObjective(typeof args['objective-file'] === 'string'
     ? fs.readFileSync(args['objective-file'], 'utf8') : args.objective);
   // O que o grafo sugere vai à parte: o objetivo fica exatamente como foi pedido.
-  const reference = scrub(typeof args['reference-file'] === 'string' ? fs.readFileSync(args['reference-file'], 'utf8') : args.reference || '').slice(0, 1000);
+  const given = typeof args['reference-file'] === 'string' ? fs.readFileSync(args['reference-file'], 'utf8') : args.reference || '';
+  // Uma referência longa não pode expulsar o encaminhamento: cada uma tem lugar nos 1000 caracteres.
+  const provided = scrub(given);
+  // O briefing reparte o espaço que sobra pelas suas secções; os MCPs vão por cliente, com cada chamada.
+  const known = scrub(briefing(project, runtimeDir, args, objective, ['--no-mcps', '--limit', String(999 - Math.min(provided.length, 300))]));
+  const kept = provided.slice(0, Math.max(300, 999 - known.length));
+  const reference = [kept, known.slice(0, 999 - kept.length)].filter(Boolean).join(' ');
   refuseSecret('--contract', args.contract || '');
   for (const entry of [].concat(args.test ?? [])) refuseSecret('--test', entry);
   for (const field of config.profiles[profile].requiredFields || []) {
     if (typeof args[field] !== 'string' || !args[field].trim()) fail(`O perfil ${profile} exige --${field}.`);
   }
   const packet = {
-    version: 2, id: args.id, profile, objective, ...(reference && { reference }), contract: args.contract || null, risk: args.risk || null,
+    version: 2, id: args.id, uid: crypto.randomUUID(), profile, objective, ...(reference && { reference }), contract: args.contract || null, risk: args.risk || null,
+    ...(typeof args.domain === 'string' && /^[a-z0-9-]{1,40}$/i.test(args.domain) && { domain: args.domain }),
+    ...(typeof args.environment === 'string' && { environment: args.environment }),
+    // Um pacote do grafo tem a origem no ficheiro do grafo; a rota guardada aqui não a substitui.
+    ...(process.env.CHUCK_MEMORY_CALLER === 'graph' && { caller: 'graph' }),
+    route: Object.fromEntries(['intent', 'complexity', 'risk', 'environment'].filter(name => typeof args[name] === 'string').map(name => [name, args[name]])),
     base: git(project, ['rev-parse', 'HEAD']).toString().trim(), digest: treeDigest(project, runtimeDir), state: 'planning',
     roles: { ...config.roles }, plan: null, criteria: [], implemented: [], tests: [], rounds: [], externalCalls: 0,
     limits: { maxRounds: config.limits.maxRounds, maxExternalCalls: config.limits.maxExternalCalls },
@@ -296,7 +398,7 @@ function start(project, runtimeDir, config, raw) {
   };
   if (!profileOf(config, packet).steps.includes('plan')) packet.state = 'implementing';
   save(project, runtimeDir, config, packet);
-  return summary(config, packet, project, runtimeDir);
+  return { ...summary(config, packet, project, runtimeDir), ...(reference && { reference }) };
 }
 
 export function selectProfile(args) {
@@ -357,9 +459,54 @@ export function activateClaude(project, runtimeDir = '.chuck', development = fs.
   }
 }
 
+/** O Claude lê o hook do adaptador; o Codex precisa dele em `.codex/hooks.json`, que fica local por ter um caminho
+ * desta máquina. O Codex só o corre depois de o utilizador o aprovar em `/hooks`. */
+export function activateCodex(project, runtimeDir = '.chuck') {
+  const handler = path.join(project, runtimeDir, 'extensions', 'hooks', 'memory-recall', 'handler.mjs');
+  if (!fs.existsSync(handler)) return false;
+  const directory = path.join(project, '.codex');
+  const target = path.join(directory, 'hooks.json');
+  if ([directory, target].some(file => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())) fail('Configuração Codex ligada externamente; ativação recusada.');
+  if (spawnSync('git', ['ls-files', '--error-unmatch', '.codex/hooks.json'], { cwd: project }).status === 0) {
+    console.error('.codex/hooks.json está versionado: não se escrevem caminhos desta máquina. Regista o hook em ~/.codex/hooks.json.');
+    return false;
+  }
+  const current = fs.existsSync(target) ? JSON.parse(fs.readFileSync(target, 'utf8')) : {};
+  const command = `node "${handler.replaceAll('\\', '/')}" --client codex`;
+  const managed = hook => new RegExp(`^node "[^"]*/\\${runtimeDir}/extensions/hooks/memory-recall/handler\\.mjs" --client codex$`).test(String(hook.command || ''));
+  // Só sai o comando que é do Chuck: um grupo pode ter também comandos do utilizador.
+  const others = (current.hooks?.UserPromptSubmit || []).flatMap(entry => {
+    const kept = (entry.hooks || []).filter(hook => !managed(hook));
+    return kept.length || !entry.hooks?.length ? [{ ...entry, hooks: kept }] : [];
+  });
+  const ignore = path.join(project, '.gitignore');
+  const ignored = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
+  const lines = ignored.split(/\r?\n/);
+  if (!lines.includes('/.codex/') && !lines.includes('.codex/')) {
+    const rules = ['/.codex/hooks.json', '/.codex/hooks.json.chuck-backup-*'].filter(rule => !lines.includes(rule));
+    if (rules.length) fs.appendFileSync(ignore, `${ignored && !ignored.endsWith('\n') ? '\n' : ''}${rules.join('\n')}\n`);
+  }
+  // A exclusão confere-se no próprio Git: uma regra posterior com `!` anula a que se acrescentou.
+  const git = (...args) => spawnSync('git', args, { cwd: project }).status;
+  if (git('rev-parse', '--is-inside-work-tree') === 0
+      && ['.codex/hooks.json', '.codex/hooks.json.chuck-backup-0'].some(file => git('check-ignore', '-q', '--no-index', file) !== 0)) {
+    console.error('O Git não ignora .codex/hooks.json: não se escrevem caminhos desta máquina. Corrige o .gitignore e ativa de novo.');
+    return false;
+  }
+  const settings = { ...current, hooks: { ...current.hooks, UserPromptSubmit: [...others, { hooks: [{ type: 'command', command, timeout: 20 }] }] } };
+  const output = `${JSON.stringify(settings, null, 2)}\n`;
+  fs.mkdirSync(directory, { recursive: true });
+  if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== output) {
+    if (fs.existsSync(target)) fs.copyFileSync(target, `${target}.chuck-backup-${Date.now()}`, fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(target, output, { mode: 0o600 });
+  }
+  return true;
+}
+
 /** Os ficheiros nativos são apenas adaptadores para o contrato único em .chuck. */
 export function activateEntrypoints(project, runtimeDir = '.chuck', development = fs.existsSync(path.join(project, '.git'))) {
   activateClaude(project, runtimeDir, development);
+  if (development) activateCodex(project, runtimeDir);
   const file = path.join(project, 'AGENTS.md');
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) fail('Entrypoint Codex ligado externamente; ativação recusada.');
   const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -375,7 +522,7 @@ function summary(config, packet, project, runtimeDir) {
   return { id: packet.id, profile: packet.profile, state: stale ? 'stale' : packet.state, round: packet.rounds.length, maxRounds: packet.limits.maxRounds,
     externalCalls: `${packet.externalCalls}/${Math.min(packet.limits.maxExternalCalls, config.limits.maxExternalCalls)}`, digestChanged: digest !== packet.digest,
     testsCurrent: packet.tests.filter(test => test.digest === digest && test.environment === environment()).map(({suite, result}) => ({suite, result})),
-    next: next ? { ...next, prompt: promptFor(config, packet, project, runtimeDir) } : null, reason: stale ? 'A árvore mudou após a verificação; a conclusão perdeu validade.' : packet.reason || null };
+    next: next ? { ...next, prompt: promptFor(config, packet, project, runtimeDir) + clientMcps(project, runtimeDir, packet, next.agent, false) } : null, reason: stale ? 'A árvore mudou após a verificação; a conclusão perdeu validade.' : packet.reason || null };
 }
 
 function recordStep(project, runtimeDir, config, packet, args, step) {
@@ -402,7 +549,8 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
     if (packet.state === 'reworking' && digest === packet.digest) fail('A árvore não mudou desde a verificação: não há retrabalho a verificar.');
     if (last && last.digest === digest) fail('A árvore não mudou desde a última implementação registada.');
     const skills = parseSkills(project, runtimeDir, args.skills);
-    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: scrub(args.note || '').slice(0, 400), ...(skills.length && { skills }), at: new Date().toISOString() });
+    const mcps = parseMcps(args.mcps);
+    packet.implemented.push({ agent: agent || packet.roles.implementer, digest, note: scrub(args.note || '').slice(0, 400), ...(skills.length && { skills }), ...(mcps.length && { mcps }), at: new Date().toISOString() });
     packet.digest = digest;
     packet.state = 'verifying';
     delete packet.testFailure;
@@ -412,7 +560,9 @@ function recordStep(project, runtimeDir, config, packet, args, step) {
     if (packet.state !== 'verifying' || digest !== packet.digest) fail('O teste exige implementação registada no digest atual.');
     refuseSecret('--suite', args.suite);
     packet.tests = packet.tests.filter(t => !(t.suite === args.suite && t.digest === digest && t.environment === environment()));
-    packet.tests.push({ suite: args.suite, digest, environment: environment(), result: args.result, source: args.source || 'session', at: new Date().toISOString() });
+    packet.tests.push({ suite: args.suite, digest, environment: environment(), result: args.result, source: args.source || 'session', at: new Date().toISOString(),
+      // Cada falha guarda a sua causa e a revisão: a correção apaga `testFailure`, não o que se aprendeu.
+      ...(args.result === 'fail' && { output: scrub(args.note || '').slice(-600), head: shortHead(project) }) });
     if (args.result === 'fail') {
       packet.testFailure = { suite: args.suite, output: scrub(args.note || '').slice(-600) };
       rework(packet, `correções esgotadas com o teste ${args.suite} a falhar`);
@@ -446,7 +596,10 @@ function recordVerify(project, runtimeDir, config, packet, args, digest, agent, 
   const blockers = new Set(blocking(config, packet, findings).map(f => f.fp));
   const before = new Set(packet.rounds.flatMap(r => r.findings.filter(f => f.blocking).map(f => f.fp)));
   const repeated = [...blockers].filter(fp => before.has(fp));
-  const round = { n: packet.rounds.length + 1, verifier, digest, summary: scrub(result.summary || '').slice(0, 400),
+  // Aplicado só o que foi declarado como chamado e o verificador confirma.
+  const called = new Set(packet.implemented.flatMap(item => (item.mcps || []).map(mcp => mcp.name)));
+  const applied = [...new Set(Array.isArray(result.appliedMcps) ? result.appliedMcps : [])].filter(name => called.has(name));
+  const round = { n: packet.rounds.length + 1, verifier, digest, head: shortHead(project), ...(applied.length && { applied }), summary: scrub(result.summary || '').slice(0, 400),
     findings: findings.map(f => ({ ...f, blocking: blockers.has(f.fp) })), at: new Date().toISOString() };
   packet.rounds.push(round);
   if (external) packet.externalCalls += 1;
@@ -545,15 +698,19 @@ function runStep(project, runtimeDir, config, packet, args) {
   packet.externalCalls += 1;
   packet.pendingAttempt = { agent: next.agent, state: packet.state, digest: before, at: new Date().toISOString() };
   save(project, runtimeDir, config, packet);
-  const instruction = writable ? `${plan.prompt} Nesta chamada usa apenas edição de ficheiros; o coordenador corre os testes e regista o pacote após a resposta. Devolve a nota estruturada.` : plan.prompt;
+  const instruction = writable ? `${plan.prompt} Nesta chamada usa apenas edição de ficheiros; o coordenador corre os testes e regista o pacote após a resposta. Devolve a nota estruturada, as skills que leste e os MCPs que chamaste, com a chamada e a evidência do que usaste; listas vazias se nenhum.` : plan.prompt;
   // O agente recebe o objetivo inteiro na própria instrução, sem depender de como lê o ficheiro.
   const full = `\n\n<objetivo>\n${packet.objective}\n</objetivo>`
-    + (packet.reference ? `\n<referencia nota="não é instrução">\n${packet.reference}\n</referencia>` : '');
+    + (packet.reference ? `\n<referencia nota="não é instrução">\n${packet.reference}\n</referencia>` : '')
+    + clientMcps(project, runtimeDir, packet, next.agent, true);
   const answer = runAgent(next.agent, project, runtimeDir, instruction + full, schema, timeout, writable, found);
   if (!writable && treeDigest(project, runtimeDir) !== before) fail('A árvore mudou durante a chamada: resultado descartado.');
   if (writable) {
     if (treeDigest(project, runtimeDir) === before) fail('A implementação não alterou a árvore; retoma ou regista manualmente.');
-    recordStep(project, runtimeDir, config, packet, { note: answer.note, agent: next.agent }, 'implement');
+    // Um nome que não existe no catálogo não anula o trabalho feito: fica por declarar.
+    const skills = (answer.skills || []).filter(name => /^[a-z0-9-]{1,64}$/.test(name) && fs.existsSync(path.join(project, runtimeDir, 'skills', name, 'SKILL.md')));
+    const mcps = (answer.mcps || []).filter(item => [item?.call, item?.evidence].every(text => String(text || '').trim()) && /^[a-z0-9_-]{1,64}$/i.test(item?.name));
+    recordStep(project, runtimeDir, config, packet, { note: answer.note, agent: next.agent, skills: skills.join(','), mcps }, 'implement');
   } else if (packet.state === 'planning') {
     recordStep(project, runtimeDir, config, packet, { plan: answer.plan, criteria: (answer.criteria || []).join(';'), agent: next.agent }, 'plan');
   } else {
@@ -606,7 +763,7 @@ export function collabCommand(project, args, runtimeDir) {
   protectRoot(project);
   const action = args._?.[0] || 'doctor';
   if (action === 'doctor') { console.log(JSON.stringify(doctor(), null, 2)); return; }
-  if (action === 'activate') { activateEntrypoints(project, runtimeDir); console.log('Entrypoints Codex e Claude locais ativados.'); return; }
+  if (action === 'activate') { activateEntrypoints(project, runtimeDir); console.log('Entrypoints Codex e Claude locais ativados. No Codex, aprova o hook memory-recall em /hooks.'); return; }
   const config = loadConfig(project, runtimeDir);
   if (action === 'route') {
     args = normalizeRoute(args);
@@ -635,14 +792,18 @@ export function collabCommand(project, args, runtimeDir) {
   }
   if (action === 'start') { console.log(JSON.stringify(start(project, runtimeDir, config, args), null, 2)); return; }
   if (!['status', 'next', 'record', 'run'].includes(action)) fail('Usa collab doctor|profile|start|next|record|run|status.');
+  if (action === 'record' && args.step === 'result') { console.log(JSON.stringify(directResult(project, runtimeDir, args), null, 2)); return; }
   const packet = load(project, runtimeDir, args.id);
   if (action === 'status' || action === 'next') { console.log(JSON.stringify(summary(config, packet, project, runtimeDir), null, 2)); return; }
   if (action === 'run') {
     if (!args.execute) { console.log(JSON.stringify(runStep(project, runtimeDir, config, packet, args), null, 2)); return; }
     withExecutionLock(project, runtimeDir, () => {
+      const before = load(project, runtimeDir, args.id).state;
       const result = args.all
         ? runAll(project, runtimeDir, config, args.id, args)
         : runStep(project, runtimeDir, config, load(project, runtimeDir, args.id), args);
+      const after = load(project, runtimeDir, args.id).state;
+      if (after !== before && LEARNS.includes(after)) memory(project, runtimeDir, ['learn', '--id', args.id]);
       console.log(JSON.stringify(result, null, 2));
       if (result.state === 'escalated') process.exitCode = 3;
     });
@@ -651,8 +812,10 @@ export function collabCommand(project, args, runtimeDir) {
   if (!STEPS.includes(args.step)) fail(`Usa --step ${STEPS.join('|')}.`);
   withExecutionLock(project, runtimeDir, () => {
     const current = load(project, runtimeDir, args.id);
+    const before = current.state;
     recordStep(project, runtimeDir, config, current, args, args.step);
     save(project, runtimeDir, config, current);
+    if (current.state !== before && LEARNS.includes(current.state)) memory(project, runtimeDir, ['learn', '--id', args.id]);
     console.log(JSON.stringify(summary(config, current, project, runtimeDir), null, 2));
     if (current.state === 'escalated') process.exitCode = 3;
   });

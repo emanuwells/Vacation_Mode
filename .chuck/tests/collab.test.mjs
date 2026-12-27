@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 process.env.CHUCK_CODEX_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
 process.env.CHUCK_CLAUDE_BIN = path.join(os.tmpdir(), 'chuck-test-model-disabled');
+// Os testes nunca escrevem na memória partilhada do utilizador.
+process.env.CHUCK_MEMORY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-memory-suite-'));
+process.on('exit', () => fs.rmSync(process.env.CHUCK_MEMORY_DIR, { recursive: true, force: true }));
 const tool = path.join(root, '.chuck', 'tools', 'chuck-toolkit.mjs');
 
 function git(project, ...args) {
@@ -401,7 +404,77 @@ test('complexidade média reutiliza o plano, regista skills reais e exige revis�
   assert.match(collab(project, ['record', '--id', 'MED', '--step', 'implement', '--skills', 'inventada']).stderr, /Skill desconhecida/);
   const r = collab(project, ['record', '--id', 'MED', '--step', 'implement', '--skills', 'safe-refactor']);
   assert.equal(r.json.state, 'verifying', r.stderr);
-  assert.match(r.json.next.prompt, /Skills declaradas/);
+  assert.match(r.json.next.prompt, /Skills e MCPs declarados/);
+});
+
+test('o pedido direto recebe o que o pacote anterior ensinou', t => {
+  const project = makeProject(t);
+  fs.cpSync(path.join(root, '.chuck', 'tools', 'graph'), path.join(project, '.chuck', 'tools', 'graph'),
+    { recursive: true, filter: source => !source.includes('__pycache__') });
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-memory-test-'));
+  t.after(() => fs.rmSync(store, { recursive: true, force: true }));
+  const env = { CHUCK_MEMORY_DIR: store };
+  git(project, 'add', '-A');
+  git(project, 'commit', '-q', '-m', 'memória');
+  collab(project, ['start', '--id', 'MEM', '--objective', 'Corrigir o cálculo do inventário', '--complexity', 'medium'], env);
+  collab(project, ['record', '--id', 'MEM', '--step', 'plan', '--plan', 'p'], env);
+  edit(project, 'v1\n');
+  // Sem a chamada e a evidência, um MCP não se declara.
+  assert.match(collab(project, ['record', '--id', 'MEM', '--step', 'implement', '--mcps', '[{"name":"playwright-mcp"}]'], env).stderr, /exige a chamada/);
+  const mcps = JSON.stringify([{ name: 'playwright-mcp', call: 'browser_snapshot', evidence: 'captura do formulário' }]);
+  collab(project, ['record', '--id', 'MEM', '--step', 'implement', '--mcps', mcps], env);
+  const verdict = findings(project, [bug('O cálculo do inventário ignora o zero')]);
+  fs.writeFileSync(verdict, JSON.stringify({ ...JSON.parse(fs.readFileSync(verdict, 'utf8')), appliedMcps: ['playwright-mcp', 'inventado'] }));
+  const reviewed = collab(project, ['record', '--id', 'MEM', '--step', 'verify', '--file', verdict], env);
+  assert.equal(reviewed.json.state, 'reworking', reviewed.stderr);
+  const packet = JSON.parse(fs.readFileSync(path.join(project, '.chuck', 'state', 'collab', 'MEM.json'), 'utf8'));
+  assert.deepEqual([packet.implemented[0].mcps[0].call, packet.rounds[0].applied], ['browser_snapshot', ['playwright-mcp']]);
+  const direct = collab(project, ['start', '--id', 'D2', '--objective', 'rever o cálculo do inventário'], env);
+  assert.equal(direct.json.packet, false);
+  assert.match(direct.json.reference, /Erros anteriores a evitar, por confirmar: corrigir/);
+  const routing = path.join(project, '.chuck', 'skills', 'routing.json');
+  fs.mkdirSync(path.join(path.dirname(routing), 'bugfix-diagnostics'), { recursive: true });
+  fs.writeFileSync(path.join(path.dirname(routing), 'bugfix-diagnostics', 'SKILL.md'), '# skill de teste\n');
+  fs.writeFileSync(routing, JSON.stringify({ maxSkills: 2, rules: [{ id: 'r', words: ['inventario'], skills: ['bugfix-diagnostics'] }] }));
+  const off = collab(project, ['start', '--id', 'D3', '--objective', 'rever o cálculo do inventário'], { ...env, CHUCK_MEMORY: 'off' });
+  assert.match(off.json.reference, /Skills a ler: bugfix-diagnostics/);
+  assert.doesNotMatch(off.json.reference, /Erros anteriores/);
+  const long = collab(project, ['start', '--id', 'D6', '--objective', 'rever o cálculo do inventário', '--complexity', 'medium', '--reference', 'contexto '.repeat(200)], env);
+  assert.match(long.json.reference, /Skills a ler: bugfix-diagnostics/);
+  assert.ok(long.json.reference.length <= 1000);
+  // O objetivo em ficheiro também consulta, e o desfecho de um pedido direto fica registado sem pacote.
+  const file = path.join(store, 'pedido.txt');
+  fs.writeFileSync(file, 'rever o cálculo do inventário');
+  assert.match(collab(project, ['start', '--id', 'D4', '--objective-file', file], env).json.reference, /Erros anteriores/);
+  const result = ['record', '--id', 'D4', '--step', 'result', '--result', 'fail', '--objective', 'exportar o relatório mensal'];
+  assert.match(collab(project, result, env).stderr, /--evidence/);
+  assert.match(collab(project, [...result, '--evidence', 'teste test_export'], env).stderr, /--cause/);
+  assert.match(collab(project, [...result.map(item => item === 'fail' ? 'pass' : item), '--evidence', 'x'], env).stderr, /--fix/);
+  result.push('--cause', 'o relatório mensal perde a última linha', '--prevention', 'comparar o total de linhas');
+  assert.ok(collab(project, [...result, '--evidence', 'teste test_export'], env).json.recorded);
+  assert.match(collab(project, ['start', '--id', 'D5', '--objective', 'exportar o relatório mensal'], env).json.reference, /comparar o total de linhas/);
+});
+
+test('a memória de um projeto não passa a outro; só o genérico, sem origem nem evidência', t => {
+  const [first, second] = [makeProject(t), makeProject(t)];
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'wells-memory-test-'));
+  t.after(() => fs.rmSync(store, { recursive: true, force: true }));
+  const cli = path.join(root, '.chuck', 'tools', 'graph', 'cli.py');
+  const python = process.env.CHUCK_GRAPH_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const memory = (project, args, input) => spawnSync(python, ['-B', cli, '--project', project, ...args],
+    { input, encoding: 'utf8', env: { ...process.env, CHUCK_MEMORY_DIR: store, PYTHONIOENCODING: 'utf-8' } });
+  const record = fields => memory(first, ['record', '--file', '-'], JSON.stringify({ domain: 'geral', outcome: 'failure', action: 'exportar relatório',
+    situation: 'o relatório exportado perde linhas', prevention: 'comparar o total', evidence: ['teste privado'], ...fields }));
+  assert.equal(record({}).status, 0);
+  for (const situation of ['o relatório em /Users/ana/cliente perde linhas', 'o relatório de srv-contas.intra perde linhas']) {
+    assert.notEqual(record({ scope: 'generic', situation }).status, 0, situation);
+  }
+  const recalled = () => JSON.parse(memory(second, ['recall', 'relatório exportado perde linhas']).stdout).use;
+  assert.deepEqual(recalled(), []);
+  assert.equal(record({ scope: 'generic', action: 'exportar em blocos' }).status, 0);
+  const shared = recalled();
+  assert.equal(shared.length, 1);
+  assert.ok(!('evidence' in shared[0]) && !('project' in shared[0]));
 });
 
 test('ativação Claude local preserva deny e hooks', t => {
@@ -416,4 +489,48 @@ test('ativação Claude local preserva deny e hooks', t => {
   assert.ok(loaded.permissions.deny.includes('Edit(/.chuck/**)'));
   assert.ok(loaded.hooks.SessionStart.length);
   assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /\.chuck\/AGENTS.md/);
+});
+
+test('ativação regista o memory-recall no Claude e no Codex sem perder o que já havia', t => {
+  const project = makeProject(t);
+  const handler = path.join(project, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs');
+  fs.mkdirSync(path.dirname(handler), { recursive: true });
+  fs.copyFileSync(path.join(root, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs'), handler);
+  fs.mkdirSync(path.join(project, '.codex'));
+  const codex = path.join(project, '.codex', 'hooks.json');
+  fs.writeFileSync(codex, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'meu-hook' }, { type: 'command', command: 'node "C:/old/.chuck/extensions/hooks/memory-recall/handler.mjs" --client codex' }, { type: 'command', command: 'node tools/custom-memory-recall/handler.mjs' }, { type: 'command', command: `node --import ./monitor.mjs "${handler.replaceAll('\\', '/')}" --client codex` }] }] } }));
+  assert.equal(collab(project, ['activate']).status, 0);
+  assert.equal(collab(project, ['activate']).status, 0);
+  const registered = JSON.parse(fs.readFileSync(codex, 'utf8')).hooks.UserPromptSubmit;
+  assert.deepEqual(registered.map(entry => entry.hooks[0].command.includes('memory-recall') ? 'memory' : entry.hooks[0].command), ['meu-hook', 'memory']);
+  assert.match(registered[1].hooks[0].command, /--client codex$/);
+  assert.ok(!JSON.stringify(registered).includes('C:/old/'));
+  assert.ok(JSON.stringify(registered).includes('tools/custom-memory-recall'));
+  assert.ok(JSON.stringify(registered).includes('--import ./monitor.mjs'));
+  const claude = JSON.parse(fs.readFileSync(path.join(project, '.claude', 'settings.json'), 'utf8'));
+  assert.equal(JSON.stringify(claude.hooks.UserPromptSubmit).split('memory-recall/handler.mjs').length, 2);
+  assert.match(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), /\/\.codex\/hooks\.json/);
+});
+
+test('o hook do Codex não se escreve se o Git não o ignorar', t => {
+  const project = makeProject(t);
+  const handler = path.join(project, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs');
+  fs.mkdirSync(path.dirname(handler), { recursive: true });
+  fs.copyFileSync(path.join(root, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs'), handler);
+  fs.appendFileSync(path.join(project, '.gitignore'), '\n/.codex/hooks.json\n!/.codex/hooks.json\n');
+  assert.equal(collab(project, ['activate']).status, 0);
+  assert.ok(!fs.existsSync(path.join(project, '.codex', 'hooks.json')));
+});
+
+test('um hooks.json do Codex versionado fica como está', t => {
+  const project = makeProject(t);
+  const handler = path.join(project, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs');
+  fs.mkdirSync(path.dirname(handler), { recursive: true });
+  fs.copyFileSync(path.join(root, '.chuck', 'extensions', 'hooks', 'memory-recall', 'handler.mjs'), handler);
+  fs.mkdirSync(path.join(project, '.codex'));
+  const codex = path.join(project, '.codex', 'hooks.json');
+  fs.writeFileSync(codex, '{}\n');
+  assert.equal(spawnSync('git', ['add', '-f', '.codex/hooks.json'], { cwd: project }).status, 0);
+  assert.equal(collab(project, ['activate']).status, 0);
+  assert.equal(fs.readFileSync(codex, 'utf8'), '{}\n');
 });
