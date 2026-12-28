@@ -38,7 +38,13 @@ Calendário de férias.*
 
 # Local-only scripts
 Vacation_Mode_EF.js
-/.claude/settings.json
+/.claude/*
+!/.claude/settings.json
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/chuck/
+/.claude/skills/chuck/*
+!/.claude/skills/chuck/SKILL.md
 /.claude/settings.local.json
 /.claude/settings*.chuck-backup-*
 
