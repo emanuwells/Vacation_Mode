@@ -37,6 +37,7 @@ const PLAN_SCHEMA = {
 };
 
 function fail(message) { throw new Error(message); }
+export const mergeList = (left = [], right = []) => [...new Map([...left, ...right].map(value => [JSON.stringify(value), value])).values()];
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const words = text => String(text).trim().split(/\s+/).filter(Boolean);
 /** Cortado só depois de ocultar: um corte a meio separaria o segredo do que o denuncia. */
@@ -106,18 +107,18 @@ export function fingerprint(finding) {
   return sha(`${String(finding.file).replaceAll('\\', '/')}|${message}`).slice(0, 16);
 }
 
-const packetFile = (project, runtimeDir, id) => {
+export const packetFile = (project, runtimeDir, id) => {
   if (!ID.test(id || '')) fail('Indica --id com letras, números, ponto, hífen ou sublinhado (até 64).');
   return path.join(project, runtimeDir, 'state', 'collab', `${id}.json`);
 };
 
-function load(project, runtimeDir, id) {
+export function load(project, runtimeDir, id) {
   const file = packetFile(project, runtimeDir, id);
   if (!fs.existsSync(file)) fail(`Pacote ${id} inexistente. Usa collab start.`);
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function save(project, runtimeDir, config, packet) {
+export function save(project, runtimeDir, config, packet) {
   packet.updatedAt = new Date().toISOString();
   // Última barreira: o que os agentes, os testes ou a sessão devolveram não se grava com segredos.
   Object.assign(packet, redactDeep(packet));
@@ -291,7 +292,7 @@ function runAgent(agent, project, runtimeDir, prompt, schema, timeout, writable,
 
 // ---- memória ---------------------------------------------------------------------------------
 /** Consulta ou regista a memória do projeto (`graph brief|learn`). É um apoio: se falhar, a colaboração segue. */
-function memory(project, runtimeDir, args, input) {
+export function memory(project, runtimeDir, args, input) {
   const script = path.join(project, runtimeDir, 'tools', 'graph', 'cli.py');
   // Com a memória desligada, o `brief` continua a indicar skills e MCPs; nada se lê nem se escreve.
   const off = process.env.CHUCK_MEMORY === 'off';
@@ -409,6 +410,24 @@ export function selectProfile(args) {
   return ['medium', 'complex'].includes(complexity) ? 'collaborative' : 'direct';
 }
 
+const isTracked = (project, relative) => spawnSync('git', ['ls-files', '--error-unmatch', relative], { cwd: project }).status === 0;
+
+/** As permissões locais mais as canónicas, sem repetir e sem modo que as contorne. Comum ao PC e à VM. */
+export function claudePermissions(current, canonical) {
+  const permissions = { ...canonical, ...current, defaultMode: current?.defaultMode === 'plan' ? 'plan' : 'default' };
+  for (const key of ['deny', 'allow', 'ask']) permissions[key] = mergeList(current?.[key], canonical?.[key]);
+  return permissions;
+}
+
+/** Grava com cópia do anterior; sem mudança não escreve. */
+export function writeSettings(file, value) {
+  const output = `${JSON.stringify(value, null, 2)}\n`;
+  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === output) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.chuck-backup-${Date.now()}`, fs.constants.COPYFILE_EXCL);
+  fs.writeFileSync(file, output, { mode: 0o600 });
+}
+
 /** Materializa o adaptador canónico no local que Claude Code carrega ao arrancar diretamente. */
 export function activateClaude(project, runtimeDir = '.chuck', development = fs.existsSync(path.join(project, '.git'))) {
   const directory = path.join(project, '.claude');
@@ -418,11 +437,13 @@ export function activateClaude(project, runtimeDir = '.chuck', development = fs.
   const adapter = development ? 'settings.json' : 'settings.executor.json';
   if ([directory, target, localTarget, ignore].some(file => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())) fail('Configuração Claude ligada externamente; ativação recusada.');
   const canonical = JSON.parse(fs.readFileSync(path.join(project, runtimeDir, 'adapters', 'claude', adapter), 'utf8'));
-  const current = fs.existsSync(target) ? JSON.parse(fs.readFileSync(target, 'utf8')) : {};
-  const local = fs.existsSync(localTarget) ? JSON.parse(fs.readFileSync(localTarget, 'utf8')) : null;
-  const mergeList = (left = [], right = []) => [...new Map([...left, ...right].map(value => [JSON.stringify(value), value])).values()];
-  const permissions = { ...canonical.permissions, ...current.permissions, defaultMode: current.permissions?.defaultMode === 'plan' ? 'plan' : 'default' };
-  for (const key of ['deny', 'allow', 'ask']) permissions[key] = mergeList(current.permissions?.[key], canonical.permissions?.[key]);
+  // Um settings.json versionado é a projeção para a Cloud (`cloud enable`): as regras desta máquina vão para o local.
+  const published = isTracked(project, '.claude/settings.json');
+  const localPublished = isTracked(project, '.claude/settings.local.json');
+  const merged = published ? localTarget : target;
+  const current = fs.existsSync(merged) ? JSON.parse(fs.readFileSync(merged, 'utf8')) : {};
+  const local = !published && fs.existsSync(localTarget) ? JSON.parse(fs.readFileSync(localTarget, 'utf8')) : null;
+  const permissions = claudePermissions(current.permissions, canonical.permissions);
   const hooks = { ...current.hooks };
   for (const [event, values] of Object.entries(canonical.hooks)) hooks[event] = mergeList(hooks[event], values);
   const settings = { ...canonical, ...current, permissions, hooks, disableAllHooks: false };
@@ -432,14 +453,7 @@ export function activateClaude(project, runtimeDir = '.chuck', development = fs.
     for (const key of ['denyRead', 'denyWrite']) settings.sandbox.filesystem[key] = mergeList(current.sandbox?.filesystem?.[key], canonical.sandbox.filesystem[key]);
     for (const key of ['files', 'envVars']) settings.sandbox.credentials[key] = mergeList(current.sandbox?.credentials?.[key], canonical.sandbox.credentials[key]);
   }
-  fs.mkdirSync(directory, { recursive: true });
-  const write = (file, value) => {
-    const output = `${JSON.stringify(value, null, 2)}\n`;
-    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === output) return;
-    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.chuck-backup-${Date.now()}`, fs.constants.COPYFILE_EXCL);
-    fs.writeFileSync(file, output, { mode: 0o600 });
-  };
-  write(target, settings);
+  let tightened = false;
   if (local) {
     const before = JSON.stringify(local);
     if (local.disableAllHooks === true) local.disableAllHooks = false;
@@ -449,12 +463,17 @@ export function activateClaude(project, runtimeDir = '.chuck', development = fs.
       if (settings.sandbox.failIfUnavailable) local.sandbox.failIfUnavailable = true;
       if (settings.sandbox.allowUnsandboxedCommands === false) local.sandbox.allowUnsandboxedCommands = false;
     }
-    if (JSON.stringify(local) !== before) write(localTarget, local);
+    tightened = JSON.stringify(local) !== before;
   }
+  // Decide-se antes de escrever: um ficheiro versionado não recebe regras desta máquina.
+  if (localPublished && (published || tightened)) fail('.claude/settings.local.json está versionado; retira-o do Git antes de ativar. Nada foi alterado.');
+  writeSettings(merged, settings);
+  if (tightened) writeSettings(localTarget, local);
   const ignored = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
   const lines = ignored.split(/\r?\n/);
-  if (!lines.includes('/.claude/') && !lines.includes('.claude/')) {
-    const rules = ['/.claude/settings.json', '/.claude/settings.local.json', '/.claude/settings*.chuck-backup-*'].filter(rule => !lines.includes(rule));
+  if (!['/.claude/', '.claude/', '/.claude/*'].some(rule => lines.includes(rule))) {
+    const rules = [...(published ? [] : ['/.claude/settings.json']), ...(localPublished ? [] : ['/.claude/settings.local.json']),
+      '/.claude/settings*.chuck-backup-*'].filter(rule => !lines.includes(rule));
     if (rules.length) fs.appendFileSync(ignore, `${ignored && !ignored.endsWith('\n') ? '\n' : ''}${rules.join('\n')}\n`);
   }
 }

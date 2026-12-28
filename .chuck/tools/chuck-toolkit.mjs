@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.5.1
+ * Chuck runtime 2.6.0
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.
@@ -17,6 +17,8 @@ import { integrationsCommand, auditIntegrations } from './lib/integrations.mjs';
 import { githubCommand } from './lib/github.mjs';
 import { reviewCommand } from './lib/review.mjs';
 import { collabCommand, activateEntrypoints } from './lib/collab.mjs';
+import { cloudCommand } from './lib/cloud.mjs';
+import { checkpointCommand } from './lib/checkpoint.mjs';
 import { efficiencyCommand } from './lib/efficiency.mjs';
 import { simplifyCommand } from './lib/simplify.mjs';
 import { contextCommand } from './lib/context.mjs';
@@ -59,7 +61,7 @@ const IMMUTABLE_RUNTIME_FILES = new Set(RUNTIME_MANIFEST.immutableRuntimeFiles |
 /** Converte argumentos CLI simples em objeto. */
 // Opções sem valor: `--execute=false` não pode chegar como o texto «false», que conta como verdadeiro.
 const BOOLEAN_OPTIONS = new Set(['all', 'apply', 'cache', 'changed', 'collaborate', 'distribution', 'execute', 'external',
-  'fetch', 'json', 'offline', 'prepare', 'required', 'status', 'strict']);
+  'fetch', 'json', 'learnings', 'offline', 'prepare', 'required', 'status', 'strict']);
 
 function parseArgs(argv) {
   const output = { _: [] };
@@ -1140,7 +1142,8 @@ function main() {
   if (command === 'integrations') return integrationsCommand(project, args, Boolean(args.apply));
   if (command === 'github') return githubCommand(project, args, Boolean(args.apply));
   if (command === 'review') return reviewCommand(project, args);
-  if (command === 'collab') return collabCommand(project, args, runtimeDirectory);
+  if (command === 'collab') return args._[0] === 'checkpoint' ? checkpointCommand(project, args, runtimeDirectory) : collabCommand(project, args, runtimeDirectory);
+  if (command === 'cloud') return cloudCommand(project, args, runtimeDirectory);
   if (command === 'efficiency') return efficiencyCommand(project, args);
   if (command === 'simplify') return simplifyCommand(project, args);
   if (command === 'context') return contextCommand(project, args);
@@ -1148,7 +1151,7 @@ function main() {
   if (command === 'add') return addExtension(project, args, Boolean(args.apply));
   if (command === 'enable') return setExtensionState(project, args, true, Boolean(args.apply));
   if (command === 'disable') return setExtensionState(project, args, false, Boolean(args.apply));
-  throw new Error('Usa configure, apply, sync, migrate, audit, knowledge, integrations, github, review, collab, graph, efficiency, simplify, context, rea, add, enable, disable ou refresh-template.');
+  throw new Error('Usa configure, apply, sync, migrate, audit, knowledge, integrations, github, review, collab, cloud, graph, efficiency, simplify, context, rea, add, enable, disable ou refresh-template.');
 }
 
 try {

@@ -39,8 +39,14 @@ test('runtime tem as capacidades declaradas no manifest', () => {
 });
 
 test('raiz contém apenas entrypoints gerados para o contrato canónico', () => {
-  for (const relative of ['CLAUDE.md','GEMINI.md','.cursor','.codex','.gemini']) assert.equal(fs.existsSync(relative), false, relative);
+  for (const relative of ['GEMINI.md','.cursor','.codex','.gemini']) assert.equal(fs.existsSync(relative), false, relative);
   if (fs.existsSync('AGENTS.md')) assert.match(fs.readFileSync('AGENTS.md', 'utf8'), /\.chuck\/AGENTS.md/);
+  // O CLAUDE.md só existe com a Cloud ativada, e é um ponteiro curto: o contrato não se duplica.
+  if (fs.existsSync('CLAUDE.md')) {
+    const pointer = fs.readFileSync('CLAUDE.md', 'utf8');
+    assert.match(pointer, /<!-- chuck:cloud -->[\s\S]*\.chuck\/AGENTS\.md/);
+    assert.ok(pointer.split(/\s+/).length <= 150, 'ponteiro demasiado longo');
+  }
 });
 
 test('router mantém orçamento reduzido e routing por fase', () => {

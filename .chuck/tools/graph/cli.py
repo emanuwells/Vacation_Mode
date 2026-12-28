@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 
 from coordinator import Coordinator, still_valid  # noqa: E402
 from inputs import check_objective, normalize_route  # noqa: E402
-from memory import STATUSES, learn_packet, open_memory  # noqa: E402
+from memory import STATUSES, Memory, learn_packet, open_memory, project_identity  # noqa: E402
 from routing import brief, select  # noqa: E402
 
 DEGRADED = ("LangGraph indisponível: modo degradado. A memória funciona; o grafo não corre nem retoma. "
@@ -95,6 +95,7 @@ def parser():
                  "scope", "status"):
         record.add_argument("--" + name)
     record.add_argument("--evidence", action="append")
+    record.add_argument("--check", action="store_true", help="Só valida; aceita uma lista e não grava")
     short = commands.add_parser("brief", help="Aprendizagens, skills e MCPs para um pedido")
     short.add_argument("objective", nargs="?")
     short.add_argument("--file", help="Objetivo num ficheiro; `-` lê da entrada")
@@ -107,6 +108,8 @@ def parser():
     short.add_argument("--no-mcps", action="store_true", help="Os MCPs são indicados à parte, por cliente")
     short.add_argument("--relevant-only", action="store_true",
                        help="Não devolve nada se o routing não reconhecer o pedido e ele for curto")
+    export = commands.add_parser("export", help="Aprendizagens para um checkpoint")
+    export.add_argument("--since", default="", help="Data ISO a partir da qual")
     learn = commands.add_parser("learn", help="Regista o que um pacote collab ensinou")
     learn.add_argument("--id", required=True)
     recall = commands.add_parser("recall")
@@ -156,16 +159,25 @@ def run(argv):
                      environment=args.target_environment, versions={"head": head(root)}, coordinator=Coordinator(root),
                      client=args.client, relevant_only=args.relevant_only, limit=max(0, args.limit),
                      mcps=not args.no_mcps)
-    memory, project = open_memory(root)
     if args.command == "record":
         entry = json.loads(read(args.file)) if args.file else {
             name: getattr(args, name) for name in ("situation", "action", "outcome", "result", "cause", "fix",
                                                    "prevention", "limitations", "domain", "scope", "status",
                                                    "evidence") if getattr(args, name) is not None}
+        if args.check:
+            # Antes de abrir a memória: validar não cria a base nem traz registos antigos.
+            entries = entry if isinstance(entry, list) else [entry]
+            for item in entries:
+                Memory.validate({"domain": "geral", **item, "project": project_identity(root)})
+            return {"checked": len(entries)}
+    memory, project = open_memory(root)
+    if args.command == "record":
         entry["project"] = project  # a origem é sempre a do repositório atual
         entry.setdefault("domain", "geral")
         entry.setdefault("versions", {"head": head(root)})
         return memory.record(entry)
+    if args.command == "export":
+        return {"learnings": memory.export(since=args.since)}
     if args.command == "learn":
         return {"learned": learn_packet(memory, project, args.id, Coordinator(root))}
     if args.command == "recall":

@@ -10,4 +10,6 @@ A configuração local conserva as regras e hooks existentes, acrescenta os cont
 
 O executor sem Git do servidor utiliza o adaptador restritivo próprio, com sandbox obrigatória e código protegido contra escrita. Em Windows nativo, a sandbox de Bash do Claude não está disponível. O coordenador mantém as ferramentas de edição limitadas e os testes exigem a sandbox da sessão atual ou isolamento compatível. Os lançadores e o arranque direto pressupõem as permissões e políticas da instalação.
 
+Na Claude Code Cloud, `cloud enable` publica estes hooks condicionados a `CLAUDE_CODE_REMOTE=true` (ver `docs/CLOUD.md` no repositório Chuck). Um `.claude/settings.json` versionado não é reescrito pela ativação local, que passa a usar `settings.local.json`.
+
 `collab run --execute` carrega o adaptador de desenvolvimento em cada chamada ao Claude. O plugin e os comandos pessoais continuam opcionais.

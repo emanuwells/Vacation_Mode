@@ -27,9 +27,17 @@ while (!fs.existsSync(path.join(root, '.chuck', 'tools', 'graph', 'cli.py'))) {
 
 const flag = process.argv.indexOf('--client');
 const client = flag > 0 ? process.argv[flag + 1] : 'claude';
-// Pelo dispatcher do plugin, quando o projeto já regista o hook, a resposta sairia duas vezes.
+// Pelo dispatcher do plugin, quando o projeto já regista o hook, a resposta sairia duas vezes. Um registo
+// condicionado à Cloud não corre fora dela e não conta: senão o PC ficava sem memória.
 if (process.env.CHUCK_HOOK_NAME && ['settings.json', 'settings.local.json'].some(name => {
-  try { return fs.readFileSync(path.join(root, '.claude', name), 'utf8').includes('.chuck/extensions/hooks/memory-recall/handler.mjs'); } catch { return false; }
+  try {
+    const settings = JSON.parse(fs.readFileSync(path.join(root, '.claude', name), 'utf8'));
+    return (settings.hooks?.UserPromptSubmit || []).flatMap(entry => entry.hooks || []).some(hook => {
+      const command = String(hook.command || '');
+      return command.includes('.chuck/extensions/hooks/memory-recall/handler.mjs')
+        && (!command.includes('CLAUDE_CODE_REMOTE') || process.env.CLAUDE_CODE_REMOTE === 'true');
+    });
+  } catch { return false; }
 })) process.exit(0);
 
 const script = path.join(root, '.chuck', 'tools', 'graph', 'cli.py');

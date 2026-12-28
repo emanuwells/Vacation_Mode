@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from coordinator import occurrence
-from inputs import environment_name, redact_secrets
+from inputs import ROUTE_VALUES, environment_name, redact_secrets
 
 STATUSES = ("observation", "hypothesis", "verified", "obsolete", "contradicted")
 OUTCOMES = ("success", "failure")
@@ -227,10 +227,9 @@ class Memory:
         parts = [_normal(domain), environment_name(environment), json.dumps(_versions(versions), sort_keys=True), _normal(action)]
         return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
-    def record(self, entry, occurrence=None):
-        """Acrescenta ou reforça uma aprendizagem. O mesmo conteúdo não duplica; um estado anterior não se apaga.
-
-        Uma `occurrence` (uma ronda, um teste, uma revisão) regista-se uma única vez: repetida, devolve None."""
+    @staticmethod
+    def validate(entry):
+        """A aprendizagem limpa, ou ValueError. Não abre nem grava a memória."""
         missing = [field for field in REQUIRED if not str(entry.get(field) or "").strip()]
         if missing:
             raise ValueError("Faltam campos: " + ", ".join(missing))
@@ -252,6 +251,14 @@ class Memory:
         })
         if clean["scope"] == "generic" and not portable(clean, clean["project"]):
             raise ValueError("Uma aprendizagem genérica não leva caminhos, endereços, hosts nem o nome do projeto")
+        return clean
+
+    def record(self, entry, occurrence=None):
+        """Acrescenta ou reforça uma aprendizagem. O mesmo conteúdo não duplica; um estado anterior não se apaga.
+
+        Uma `occurrence` (uma ronda, um teste, uma revisão) regista-se uma única vez: repetida, devolve None."""
+        clean = self.validate(entry)
+        evidence = clean["evidence"]
         signature = self.signature(clean["domain"], clean["environment"], clean["versions"], scrub(entry["action"]))
         identity = self.identity(clean["project"], signature, clean["outcome"], clean["situation"])
         now = _now()
@@ -339,6 +346,24 @@ class Memory:
         with self._open() as db:
             return [json.loads(row[0]) for row in
                     db.execute("SELECT record FROM learnings WHERE " + where + " ORDER BY updated_at DESC", values)]
+
+    def export(self, since=""):
+        """As aprendizagens genéricas que podem sair desta máquina num checkpoint. As do projeto, a origem, as
+        evidências e o histórico ficam; nunca se copia a base de dados."""
+        found = []
+        for row in self._rows("scope = 'generic'", ()):
+            if since and str(row.get("last_seen") or row.get("created_at") or "") < since:
+                continue
+            # O texto genérico só viaja se continuar sem nada que identifique o projeto de origem.
+            if not portable(row, row["project"]):
+                continue
+            item = {name: redact(row.get(name)) for name in ("domain", "scope", "status", "outcome")
+                    + TEXT_FIELDS if row.get(name)}
+            # Só os nomes de ambiente conhecidos viajam: um nome livre pode identificar uma máquina ou um cliente.
+            environment = environment_name(row.get("environment"))
+            item["environment"] = environment if environment in ROUTE_VALUES["environment"] else "desconhecido"
+            found.append(item)
+        return found[:50]
 
     def get(self, identity):
         found = self._rows("id = ?", (identity,))
