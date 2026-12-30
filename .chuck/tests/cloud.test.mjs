@@ -364,6 +364,21 @@ test('outros ficheiros de .local continuam visíveis, um erro do Git não deixa 
   assert.equal(JSON.parse(run(project, ['cloud', 'doctor'], cloud).stdout).audit, 'inactive');
 });
 
+test('a auditoria respeita o Git num projeto aninhado noutro repositório', t => {
+  const repository = makeProject(t, { ignore: '/.claude/\n' });
+  const project = path.join(repository, 'sub');
+  fs.cpSync(path.join(repository, '.chuck', 'hooks'), path.join(project, '.chuck', 'hooks'), { recursive: true });
+  fs.mkdirSync(path.join(project, '.local'));
+  const log = path.join(project, '.local', 'audit.jsonl');
+  const audit = () => spawnSync('bash', ['.chuck/hooks/run.sh', 'audit'], { cwd: project, encoding: 'utf8',
+    input: JSON.stringify({ tool_name: 'Bash', tool_response: {} }), env: { ...cloud, CLAUDE_PROJECT_DIR: project } });
+  assert.equal(audit().status, 0);
+  assert.ok(!fs.existsSync(log), 'o Git veria o registo');
+  fs.appendFileSync(path.join(repository, '.gitignore'), '.local/\n');
+  assert.equal(audit().status, 0);
+  assert.ok(fs.existsSync(log));
+});
+
 test('o canário só falha quando corre dentro da Cloud', t => {
   const project = enabled(t);
   assert.equal(run(project, ['cloud', 'canary']).status, 0);

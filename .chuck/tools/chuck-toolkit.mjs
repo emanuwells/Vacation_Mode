@@ -1012,6 +1012,68 @@ function prepareClaudeMarketplace() {
   return marketplace;
 }
 
+/** Plugin no âmbito do utilizador; `undefined` quando o CLI não responde e `null` quando confirma que não existe. */
+function installedClaudePlugin(id) {
+  const listed = runClaude(['plugin', 'list', '--json']);
+  if (listed.status !== 0) return undefined;
+  try {
+    return JSON.parse(listed.stdout).find(item => item.id === id && item.scope === 'user') || null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Ficheiros de um plugin, sem as marcas que o Claude CLI deixa na cópia instalada. */
+function pluginFiles(directory) {
+  return fs.readdirSync(directory, { recursive: true }).map(String)
+    .filter(name => !/^\.(?:orphaned_at|in_use)/.test(name) && fs.statSync(path.join(directory, name)).isFile()).sort();
+}
+
+/** A cópia instalada tem exatamente os ficheiros da origem, com o mesmo conteúdo. */
+function samePlugin(source, installed) {
+  if (!fs.existsSync(installed)) return false;
+  const files = pluginFiles(source);
+  return pluginFiles(installed).join('\n') === files.join('\n')
+    && files.every(name => fs.readFileSync(path.join(source, name)).equals(fs.readFileSync(path.join(installed, name))));
+}
+
+/** Instala ou atualiza o plugin Claude e só o dá por configurado depois de o confirmar. */
+function installClaudePlugin(marketplace) {
+  const id = 'chuck-runtime@chuck-ai';
+  const step = (argumentsList, failure, tolerated) => {
+    const result = runClaude(argumentsList);
+    if (result.status !== 0 && !tolerated?.test(`${result.stdout}\n${result.stderr}`)) throw new Error(`${failure}: ${result.stderr || result.stdout}`);
+  };
+  step(['plugin', 'marketplace', 'add', marketplace, '--scope', 'user'], 'Falha ao adicionar marketplace Claude', /already|exists|registered/i);
+  // `install` não muda um plugin já instalado: quem o atualiza é o `update`.
+  step(['plugin', 'marketplace', 'update', 'chuck-ai'], 'Falha ao atualizar marketplace Claude');
+  step(['plugin', 'install', id], 'Falha ao instalar plugin Claude', /already|installed|enabled/i);
+  step(['plugin', 'update', id], 'Falha ao atualizar plugin Claude');
+
+  const source = path.join(marketplace, 'plugins', 'chuck-runtime');
+  const stale = item => item?.installPath && !samePlugin(source, item.installPath);
+  let plugin = installedClaudePlugin(id);
+  // Com a mesma versão o `update` não copia ficheiros alterados.
+  if (plugin?.version === VERSION && stale(plugin)) {
+    step(['plugin', 'uninstall', id, '--keep-data'], 'Falha ao reinstalar plugin Claude');
+    step(['plugin', 'install', id], 'Falha ao reinstalar plugin Claude');
+    plugin = installedClaudePlugin(id);
+    if (stale(plugin)) throw new Error(`Plugin Claude ${VERSION} instalado com ficheiros diferentes da origem: ${plugin.installPath}`);
+  }
+  if (plugin === undefined) {
+    console.log(`POR CONFIRMAR: o Claude CLI não indicou a versão instalada. Verifica com \`claude plugin list\` se é a ${VERSION}.`);
+    return;
+  }
+  if (!plugin) throw new Error(`Plugin Claude não ficou instalado no âmbito do utilizador: ${id}.`);
+  if (plugin.version !== VERSION) throw new Error(`Plugin Claude ficou na versão ${plugin.version}; esperada ${VERSION}.`);
+  if (plugin.enabled === false) throw new Error(`Plugin Claude instalado mas desativado. Corre \`claude plugin enable ${id}\`.`);
+  if (!plugin.installPath) {
+    console.log(`POR CONFIRMAR: o Claude CLI não indicou onde está o plugin, e os ficheiros da ${VERSION} ficaram por comparar.`);
+    return;
+  }
+  console.log(`CONFIGURADO: Claude Code — plugin ${id} ${VERSION}`);
+}
+
 /** Instala o plugin pessoal do Claude e configura ponteiros globais opcionais. */
 function configure(args, doApply) {
   const agent = String(args.agent || 'claude').toLowerCase();
@@ -1054,15 +1116,11 @@ function configure(args, doApply) {
       const marketplace = prepareClaudeMarketplace();
       const validate = runClaude(['plugin', 'validate', marketplace]);
       if (validate.available && validate.status !== 0) throw new Error(`Validação oficial do plugin Claude falhou: ${validate.stderr || validate.stdout}`);
-      const add = runClaude(['plugin', 'marketplace', 'add', marketplace, '--scope', 'user']);
-      if (!add.available) {
+      if (!validate.available) {
         console.log(`PREPARADO: ${marketplace}`);
-        console.log(`Claude CLI não encontrado. Executa depois:\n  claude plugin validate "${marketplace}"\n  claude plugin marketplace add "${marketplace}" --scope user\n  claude plugin install chuck-runtime@chuck-ai`);
+        console.log('Claude CLI não encontrado. Depois de o instalar, repete `configure --agent claude --apply`.');
       } else {
-        if (add.status !== 0 && !/already|exists|registered/i.test(`${add.stdout}\n${add.stderr}`)) throw new Error(`Falha ao adicionar marketplace Claude: ${add.stderr || add.stdout}`);
-        const install = runClaude(['plugin', 'install', 'chuck-runtime@chuck-ai']);
-        if (install.status !== 0 && !/already|installed|enabled/i.test(`${install.stdout}\n${install.stderr}`)) throw new Error(`Falha ao instalar plugin Claude: ${install.stderr || install.stdout}`);
-        console.log('CONFIGURADO: Claude Code — plugin chuck-runtime@chuck-ai');
+        installClaudePlugin(marketplace);
       }
     } else if (plan.type === 'personal-skill') {
       if (fs.existsSync(plan.target) && fs.realpathSync(plan.target) === fs.realpathSync(plan.source)) {

@@ -16,7 +16,7 @@ def main():
         if directory.is_symlink() or not directory.is_dir() or path.is_symlink():
             return 0
         # Num repositório só se escreve no que o Git confirma ignorar: um erro do Git não é confirmação.
-        if (root / ".git").exists() and subprocess.run(
+        if any((folder / ".git").exists() for folder in (root.resolve(), *root.resolve().parents)) and subprocess.run(
                 ["git", "-C", str(root), "check-ignore", "-q", "--", ".local/audit.jsonl"],
                 capture_output=True, timeout=5).returncode != 0:
             return 0

@@ -92,17 +92,72 @@ test('validador local aprova o plugin Claude', () => {
   assert.equal(JSON.parse(result.stdout).ok,true);
 });
 
-test('configure prepara marketplace e invoca Claude CLI', { skip: process.platform === 'win32' && 'o executável falso é um script com shebang' }, () => {
-  const home=temp(); const bin=path.join(home,'fake-claude'); const log=path.join(home,'claude.log');
-  fs.writeFileSync(bin,`#!/usr/bin/env node\nconst fs=require('fs');fs.appendFileSync(${JSON.stringify(log)},process.argv.slice(2).join(' ')+'\\n');process.exit(0);\n`); fs.chmodSync(bin,0o755);
-  const result=run(['configure','--agent','claude','--apply'],{env:{CHUCK_HOME:home,CHUCK_CLAUDE_BIN:bin}});
-  assert.equal(result.status,0,result.stderr);
-  const marketplace=path.join(home,'.chuck-ai','claude-marketplace');
-  assert.ok(fs.existsSync(path.join(marketplace,'.claude-plugin','marketplace.json')));
-  assert.ok(fs.existsSync(path.join(marketplace,'plugins','chuck-runtime','hooks','hooks.json')));
-  const calls=fs.readFileSync(log,'utf8');
-  assert.match(calls,/plugin validate/); assert.match(calls,/plugin marketplace add/); assert.match(calls,/plugin install chuck-runtime@chuck-ai/);
+// CLI Claude falso, carregado no próprio Node para correr também no Windows. Copia o que o CLI real faz:
+// `install` não mexe num plugin instalado e `update` só copia quando a versão muda.
+function fakeClaude(home) {
+  const preload=path.join(home,'fake-claude.cjs');
+  fs.writeFileSync(preload,`const fs=require('fs'),path=require('path');
+if(path.basename(process.argv[1]||'')==='plugin'){
+const home=process.env.CHUCK_HOME, file=path.join(home,'installed.json'), copy=path.join(home,'installed');
+const source=path.join(home,'.chuck-ai','claude-marketplace','plugins','chuck-runtime');
+const read=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):null;
+const version=()=>JSON.parse(fs.readFileSync(path.join(source,'.claude-plugin','plugin.json'))).version;
+const put=()=>{fs.rmSync(copy,{recursive:true,force:true});fs.cpSync(source,copy,{recursive:true});fs.writeFileSync(file,JSON.stringify({id:'chuck-runtime@chuck-ai',scope:'user',enabled:true,version:process.env.FAKE_STUCK||version(),installPath:copy}));};
+const [cmd]=process.argv.slice(2); const plugin=read();
+fs.appendFileSync(path.join(home,'claude.log'),'plugin '+process.argv.slice(2).join(' ')+'\\n');
+if(cmd==='install'&&!plugin)put();
+if(cmd==='update'&&plugin&&plugin.version!==version()&&!process.env.FAKE_STUCK)put();
+if(cmd==='uninstall')fs.rmSync(file,{force:true});
+if(cmd==='list'){const item=read(), mode=process.env.FAKE_LIST;
+process.stdout.write(mode==='broken'?'sem json':JSON.stringify(!item||mode==='absent'?[]:[{...item,enabled:mode!=='disabled',installPath:mode==='nopath'?undefined:item.installPath}]));}
+process.exit(0);
+}
+`);
+  return {CHUCK_HOME:home,CHUCK_CLAUDE_BIN:process.execPath,NODE_OPTIONS:`--require "${preload.replaceAll('\\','/')}"`};
+}
+
+test('configure instala o plugin, atualiza o já instalado e só o confirma na versão certa', () => {
+  const home=temp(); const env=fakeClaude(home);
+  const configure=(extra={})=>run(['configure','--agent','claude','--apply'],{env:{...env,...extra}});
+  const state=()=>JSON.parse(fs.readFileSync(path.join(home,'installed.json'),'utf8'));
+  const calls=()=>fs.readFileSync(path.join(home,'claude.log'),'utf8');
+  const guard=path.join(home,'installed','scripts','safety-guard.mjs');
+  const current=fs.readFileSync(path.join(root,'.chuck/adapters/claude/plugin/scripts/safety-guard.mjs'),'utf8');
+  const done=new RegExp(`CONFIGURADO: Claude Code — plugin chuck-runtime@chuck-ai ${manifest.version}`);
+
+  let result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,done);
+  assert.match(calls(),/plugin validate/); assert.match(calls(),/plugin marketplace add/);
   assert.ok(fs.existsSync(path.join(home,'.claude','skills','chuck','SKILL.md')));
+
+  fs.writeFileSync(path.join(home,'installed.json'),JSON.stringify({...state(),version:'0.0.1'}));
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.equal(state().version,manifest.version);
+  assert.match(calls(),/plugin marketplace update chuck-ai/); assert.doesNotMatch(calls(),/plugin uninstall/);
+
+  fs.writeFileSync(guard,'// cópia antiga com a mesma versão\n');
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.equal(fs.readFileSync(guard,'utf8'),current);
+  assert.match(calls(),/plugin uninstall chuck-runtime@chuck-ai --keep-data/);
+
+  fs.rmSync(path.join(home,'installed.json'));
+  result=configure({FAKE_STUCK:'0.0.1'});
+  assert.notEqual(result.status,0); assert.match(result.stderr,/ficou na versão 0\.0\.1/); assert.doesNotMatch(result.stdout,done);
+
+  for (const [mode, reason] of [['absent',/não ficou instalado/],['disabled',/desativado/]]) {
+    result=configure({FAKE_LIST:mode});
+    assert.notEqual(result.status,0,mode); assert.match(result.stderr,reason); assert.doesNotMatch(result.stdout,done);
+  }
+  result=configure({FAKE_LIST:'nopath'});
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/POR CONFIRMAR/); assert.doesNotMatch(result.stdout,done);
+
+  // Um ficheiro que a origem já não tem também obriga a reinstalar; as marcas do CLI não.
+  const obsolete=path.join(home,'installed','agents','retirado.md');
+  fs.writeFileSync(path.join(home,'installed','.orphaned_at'),'1'); fs.writeFileSync(obsolete,'antigo');
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,done); assert.ok(!fs.existsSync(obsolete));
+  result=configure({FAKE_LIST:'broken'});
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/POR CONFIRMAR/); assert.doesNotMatch(result.stdout,done);
 });
 
 test('output profile ativa escrita pelo prompt e pelo ficheiro', () => {
@@ -142,6 +197,13 @@ test('safety guard avalia PowerShell e só chama formatação a um format com vo
   }
   assert.equal(decision('Bash','git log --format=%h'),'');
   for (const command of ['rm -r -fo C:\\','del -Force -Recurse D:\\']) assert.equal(decision('PowerShell',command),'deny',command);
+  // Formas equivalentes à raiz: separadores repetidos e segmentos de diretório.
+  for (const root of ['C:/./','C://','C:\\.\\','D:/./*','//','C:\\..']) assert.equal(decision('PowerShell',`Remove-Item -Path ${root} -Recurse -Force`),'deny',root);
+  for (const target of ['C:\\.cache','C:\\.*','C:\\..*','C:\\temp\\.']) assert.equal(decision('PowerShell',`Remove-Item -Path ${target} -Recurse -Force`),'ask',target);
+  // Muitos separadores não podem atrasar a decisão até ao limite do hook.
+  const started=Date.now();
+  assert.equal(decision('PowerShell',`Remove-Item -Path C:${'\\'.repeat(4000)}dados -Recurse -Force`),'ask');
+  assert.ok(Date.now()-started<3000);
   // A raiz do volume é recusada também quando vem antes das opções.
   for (const command of ['Remove-Item -Path C:\\ -Recurse -Force',"ri 'D:\\*' -r -fo",'Remove-Item C:\\ `\n -Recurse -Force']) {
     assert.equal(decision('PowerShell',command),'deny',command);

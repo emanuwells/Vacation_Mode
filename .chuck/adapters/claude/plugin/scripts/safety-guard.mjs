@@ -104,11 +104,13 @@ const longForm = tool === 'PowerShell'
   : command;
 const expanded = longForm.replace(/\s+/g, ' ');
 // A raiz de um volume como alvo vale em qualquer posição do comando, antes ou depois das opções.
-const volumeRoot = /(?<=[\s"'=:,])(?:[a-z]:[\\/]?\*?|[\\/]\*?)(?=["']?(?:[\s,)}]|$))/i;
+// Separadores repetidos e segmentos `.` ou `..` colapsam antes do teste; a expressão fica linear.
+const rootForm = text => text.replace(/[\\/]+/g, '/').replace(/(?:\/\.{1,2}(?![^/\s"',)}]))+\/?/g, '/');
+const volumeRoot = /(?<=[\s"'=:,])(?:[a-z]:\/?\*?|\/\*?)(?=["']?(?:[\s,)}]|$))/i;
 const statements = text => text.replace(/[`\\]\r?\n/g, ' ').split(/[;\n|&]+/);
-const has = (text, ...patterns) => patterns.every(pattern => pattern.test(text));
-const removesRoot = statements(longForm).some(part => has(part, /\bremove-item\b/i, /(?<!\S)-recurse\b/i, /(?<!\S)-force\b/i, volumeRoot))
-  || statements(command).some(part => has(part, /\b(?:del|erase|rd|rmdir)\b/i, /(?<!\S)\/s\b/i, /(?<!\S)\/q\b/i, volumeRoot));
+const has = (text, ...patterns) => patterns.every(pattern => pattern.test(text)) && volumeRoot.test(rootForm(text));
+const removesRoot = statements(longForm).some(part => has(part, /\bremove-item\b/i, /(?<!\S)-recurse\b/i, /(?<!\S)-force\b/i))
+  || statements(command).some(part => has(part, /\b(?:del|erase|rd|rmdir)\b/i, /(?<!\S)\/s\b/i, /(?<!\S)\/q\b/i));
 const catastrophic = [
   { pattern: /(^|[;&|]\s*)rm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\s+(?:--\s+)?\/(?:\s|$)/i, reason: 'Remoção recursiva da raiz do sistema.' },
   { pattern: /\b(?:format-volume|clear-disk|initialize-disk)\b/i, reason: 'Formatação ou inicialização destrutiva de disco.' },
