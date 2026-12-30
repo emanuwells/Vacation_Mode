@@ -38,7 +38,17 @@ function today() { return new Date().toISOString().slice(0, 10); }
 function hashText(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function stable(value) { return JSON.stringify(value, Object.keys(value).sort()); }
 
-function sourceHash(project, sourcePath) {
+// Os mesmos ficheiros de texto com outros fins de linha (Windows e Linux); os binários ficam como estão.
+function withEol(data, eol) {
+  if (!eol || data.includes(0)) return data;
+  const text = data.toString('utf8');
+  // Um CR sozinho não é um fim de linha: convertê-lo à volta esconderia uma alteração.
+  if (!Buffer.from(text).equals(data) || /\r(?!\n)/.test(text)) return data;
+  return Buffer.from(text.replace(/\r\n/g, '\n').replaceAll('\n', eol));
+}
+
+// O hash de uma pasta é o dos textos em LF, mesmo que os ficheiros tenham fins de linha misturados.
+function sourceHash(project, sourcePath, eol = '\n') {
   if (!sourcePath || /^(https?:|git:|issue:|external:)/i.test(sourcePath)) return '';
   const target = path.resolve(project, sourcePath);
   if (!fs.existsSync(target)) return '';
@@ -47,7 +57,7 @@ function sourceHash(project, sourcePath) {
   for (const file of walk(target)) {
     const relative = path.relative(target, file).replaceAll('\\', '/');
     if (relative.startsWith('.chuck/knowledge/') && /(?:GRAPH\.json|INDEX\.md|LOG\.md)$/.test(relative)) continue;
-    digest.update(relative).update('\0').update(fs.readFileSync(file)).update('\0');
+    digest.update(relative).update('\0').update(withEol(fs.readFileSync(file), eol)).update('\0');
   }
   return `sha256:${digest.digest('hex')}`;
 }
@@ -206,9 +216,11 @@ function validate(project) {
       else if (source.hash) {
         const currentHash = sourceHash(project, source.path);
         // Um ficheiro igual com outros fins de linha (Windows e Linux) não mudou.
-        const sameText = currentHash && fs.statSync(target).isFile() &&
-          matchesContent(fs.readFileSync(target), source.hash.replace(/^sha256:/, ''));
-        if (currentHash && currentHash !== source.hash && !sameText) {
+        // Numa pasta, os hashes antigos (CRLF ou bytes tal como estavam) continuam a valer.
+        const changed = currentHash && currentHash !== source.hash && !(fs.statSync(target).isFile()
+          ? matchesContent(fs.readFileSync(target), source.hash.replace(/^sha256:/, ''))
+          : ['\r\n', ''].some(eol => sourceHash(project, source.path, eol) === source.hash));
+        if (changed) {
           stale.push({ id: source.id, path: source.path, expected: source.hash, actual: currentHash });
           warnings.push(`FONTE ALTERADA DESDE A VERIFICAÇÃO: ${source.id}`);
         }

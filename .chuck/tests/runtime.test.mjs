@@ -345,6 +345,21 @@ test('knowledge build é idempotente', () => {
   const second=run(['knowledge','build','--project',project,'--apply']); assert.equal(second.status,0,second.stderr); assert.deepEqual([hash(g),hash(l)],before); assert.match(second.stdout,/Sem alterações semânticas/);
 });
 
+test('knowledge: uma fonte que é uma pasta não muda só pelos fins de linha', () => {
+  const project=fixture(); fs.mkdirSync(path.join(project,'src/pasta'),{recursive:true});
+  const files=['src/pasta/a.ts','src/pasta/b.ts'].map(name=>path.join(project,name)); files.forEach(file=>fs.writeFileSync(file,'um\ndois\n'));
+  assert.equal(run(['knowledge','source','add','--project',project,'--id','pasta-source','--path','src/pasta','--source-type','code','--apply']).status,0);
+  assert.equal(run(['knowledge','source','verify','--project',project,'--apply']).status,0);
+  const write=(a,b)=>{fs.writeFileSync(files[0],`um${a}dois${a}`); fs.writeFileSync(files[1],`um${b}dois${b}`);};
+  const stale=()=>run(['knowledge','stale','--project',project]).stdout;
+  write('\r\n','\r\n'); assert.doesNotMatch(stale(),/pasta-source/,'só mudaram os fins de linha');
+  write('\n','\r\n'); run(['knowledge','source','verify','--project',project,'--apply']);
+  write('\n','\n'); assert.doesNotMatch(stale(),/pasta-source/,'registada com fins de linha misturados');
+  fs.appendFileSync(files[1],'três\n'); assert.match(stale(),/pasta-source/);
+  write('\r\r\n','\n'); run(['knowledge','source','verify','--project',project,'--apply']);
+  write('\r\n','\n'); assert.match(stale(),/pasta-source/,'um CR a menos é uma alteração');
+});
+
 test('knowledge regista fontes, proveniência e staleness', () => {
   const project=fixture(); fs.mkdirSync(path.join(project,'src'),{recursive:true}); fs.writeFileSync(path.join(project,'src/auth.ts'),'export const auth=true;\n');
   assert.equal(run(['knowledge','source','add','--project',project,'--id','auth-source','--path','src/auth.ts','--source-type','code','--apply']).status,0);
