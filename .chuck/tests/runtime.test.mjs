@@ -122,6 +122,52 @@ test('safety guard cobre Windows, Git e SQL destrutivos', () => {
   assert.equal(safe.stdout,'');
 });
 
+test('safety guard avalia PowerShell e só chama formatação a um format com volume', () => {
+  const script=path.join(root,'.chuck/adapters/claude/plugin/scripts/safety-guard.mjs');
+  const decision=(tool,command)=>{
+    const result=hook(script,root,{cwd:root,hook_event_name:'PreToolUse',tool_name:tool,tool_input:{command}});
+    assert.equal(result.status,0,result.stderr);
+    return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision : '';
+  };
+  // Os comandos são só texto entregue ao guard: nada é executado.
+  // O PowerShell acrescenta regras às do Bash: os positivos comuns provam-se num, os negativos no outro.
+  for (const command of ['format C:','format.com d: /q','cmd /c format /FS:NTFS E:','echo y | format E:\\','format $env:SystemDrive',
+    'cd x\nformat c:','Format-Volume -DriveLetter D','Clear-Disk -Number 1']) {
+    assert.equal(decision('Bash',command),'deny',command);
+  }
+  assert.equal(decision('PowerShell','format C:'),'deny');
+  for (const command of ['git log --format=%h -5',"git log --format='%h %ad %s'",'docker ps --format "{{.Image}}"',
+    'Get-Date -Format "yyyy-MM-dd"','claude -p x --output-format json','ruff format src','ruff format C:\\proj\\src']) {
+    assert.equal(decision('PowerShell',command),'',command);
+  }
+  assert.equal(decision('Bash','git log --format=%h'),'');
+  for (const command of ['rm -r -fo C:\\','del -Force -Recurse D:\\']) assert.equal(decision('PowerShell',command),'deny',command);
+  // A raiz do volume é recusada também quando vem antes das opções.
+  for (const command of ['Remove-Item -Path C:\\ -Recurse -Force',"ri 'D:\\*' -r -fo",'Remove-Item C:\\ `\n -Recurse -Force']) {
+    assert.equal(decision('PowerShell',command),'deny',command);
+  }
+  assert.equal(decision('Bash','cmd /c rd C:\\ /s /q'),'deny');
+  for (const command of ['Remove-Item \\ -Recurse -Force','ri \\* -r -fo','Remove-Item -Recurse -Force ../','Remove-Item -Recurse -Force ~/',
+    'Remove-Item -Recurse -Force $HOME/']) {
+    assert.equal(decision('PowerShell',command),'deny',command);
+  }
+  for (const command of ['Remove-Item -Recurse -Force ./build/','Remove-Item \\\\server\\share\\dir -Recurse -Force']) {
+    assert.equal(decision('PowerShell',command),'ask',command);
+  }
+  for (const command of ['Remove-Item -Path C:\\temp\\x -Recurse -Force','Remove-Item -Path .\\build -Recurse -Force']) {
+    assert.equal(decision('PowerShell',command),'ask',command);
+  }
+  for (const command of ['rm -r build','ri .\\dist -rec','Set-Location x; rmdir node_modules -Force','Remove-Item -Recurse tmp',
+    'git reset --hard']) {
+    assert.notEqual(decision('PowerShell',command),'',command);
+  }
+  for (const command of ['rm nota.txt','Get-ChildItem -Recurse','Get-Process | Format-Table -Force']) {
+    assert.equal(decision('PowerShell',command),'',command);
+  }
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'.chuck/adapters/claude/plugin/hooks/hooks.json'),'utf8'));
+  assert.ok(manifest.hooks.PreToolUse.some(entry=>entry.matcher.split('|').includes('PowerShell')));
+});
+
 test('Claude bloqueia edição direta do runtime canónico em projetos consumidores', () => {
   const project=fixture();
   const script=path.join(root,'.chuck/adapters/claude/plugin/scripts/safety-guard.mjs');
@@ -225,6 +271,9 @@ test('knowledge regista fontes, proveniência e staleness', () => {
   assert.equal(run(['knowledge','add','--project',project,'--type','decision','--id','auth-jwt','--title','Autenticação JWT','--apply']).status,0);
   const page=path.join(project,'.chuck/knowledge/pages/decisions/auth-jwt.md'); fs.writeFileSync(page,fs.readFileSync(page,'utf8').replace('sources: []','sources:\n  - auth-source').replace('status: draft','status: active'));
   run(['knowledge','source','verify','--project',project,'--apply']); assert.equal(run(['knowledge','lint','--project',project]).status,0);
+  const source=path.join(project,'src/auth.ts'), original=fs.readFileSync(source,'utf8');
+  fs.writeFileSync(source,original.includes('\r\n') ? original.replaceAll('\r\n','\n') : original.replaceAll('\n','\r\n'));
+  assert.doesNotMatch(run(['knowledge','stale','--project',project]).stdout,/auth-source/,'só mudaram os fins de linha');
   fs.appendFileSync(path.join(project,'src/auth.ts'),'// mudança\n'); const stale=run(['knowledge','stale','--project',project]); assert.match(stale.stdout,/auth-source/);
 });
 

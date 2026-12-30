@@ -2,7 +2,7 @@
  "version": 1,
  "maxSkills": 2,
  "rules": [
-  {"id": "bugfix", "words": ["bug", "erro", "falha", "corrig", "regress", "avaria", "nao-funciona", "parti"], "skills": ["bugfix-diagnostics"], "intents": ["bugfix", "diagnosis"]},
+  {"id": "bugfix", "words": ["bug", "erro", "falha", "corrig", "regress", "avaria", "nao-funciona", "partiu", "partido", "partiste"], "skills": ["bugfix-diagnostics"], "intents": ["bugfix", "diagnosis"]},
   {"id": "incident", "words": ["incidente", "degradac", "producao", "indisponivel", "lentid", "outage"], "skills": ["production-incident-diagnostics", "ssh-server-ops"], "domains": ["incident"], "intents": ["diagnosis"]},
   {"id": "review", "words": ["revis", "review", "rever", "audita"], "skills": ["code-review", "quality-review"], "intents": ["review"]},
   {"id": "feature", "words": ["funcionalidade", "feature", "implementa", "acrescenta", "adiciona"], "skills": ["feature-delivery", "fullstack-delivery"], "intents": ["feature"]},
@@ -10,7 +10,7 @@
   {"id": "simplify", "words": ["simplific", "codigo-morto", "complexidade", "enxugar"], "skills": ["code-simplification", "ponytail"], "intents": ["simplify"]},
   {"id": "cleanup", "words": ["temporarios", "obsolet", "duplicad", "limpar", "limpeza"], "skills": ["repo-hygiene", "code-simplification"]},
   {"id": "onboarding", "words": ["desconhecido", "onboarding", "mapear", "arquitetura-do-repositorio"], "skills": ["repo-onboarding", "graphify"], "intents": ["consultation"]},
-  {"id": "release", "words": ["release", "handoff", "publica", "entrega"], "skills": ["quality-gate-runner", "docs-maintainer"], "domains": ["release"], "intents": ["release", "deploy"]},
+  {"id": "release", "words": ["release", "handoff", "publica", "entrega", "distribui-aos"], "skills": ["quality-gate-runner", "docs-maintainer"], "domains": ["release"], "intents": ["release", "deploy"]},
   {"id": "security", "words": ["seguranca", "vulnerab", "cve", "gitleaks", "trivy", "semgrep"], "skills": ["security-quality-gate", "secrets-layout-guardian"], "domains": ["security"], "intents": ["security"]},
   {"id": "secrets", "words": ["segredo", "credencia", "token", "password", "chave", ".env", "autentica"], "skills": ["secrets-layout-guardian", "security-quality-gate"]},
   {"id": "api", "words": ["api", "endpoint", "rota", "payload", "openapi", "swagger", "contrato-http"], "skills": ["api-contract-guardian", "backend-architecture"], "domains": ["api"]},
@@ -29,7 +29,7 @@
   {"id": "dependencies", "words": ["dependencia", "pacote", "lockfile", "atualizar-biblioteca"], "skills": ["dependency-manager", "context7-current-docs"], "mcps": ["context7-mcp"]},
   {"id": "currentdocs", "words": ["documentacao-atual", "versao-da-biblioteca", "sdk"], "skills": ["context7-current-docs"], "mcps": ["context7-mcp", "microsoft-learn-mcp"]},
   {"id": "frontend", "words": ["frontend", "ui", "pagina", "ecra", "componente", "layout", "css"], "skills": ["frontend-skill-orchestrator", "frontend-component-architecture"], "domains": ["frontend"]},
-  {"id": "react", "words": ["react", "vite", "typescript", "tsx", "hook"], "skills": ["react-vite-typescript", "vercel-react-best-practices"], "domains": ["frontend"]},
+  {"id": "react", "words": ["react", "vite", "typescript", "tsx"], "skills": ["react-vite-typescript", "vercel-react-best-practices"], "domains": ["frontend"]},
   {"id": "frontendapi", "words": ["consumir-api", "loading", "cache-do-frontend", "fetch"], "skills": ["frontend-api-integration", "api-contract-guardian"], "domains": ["frontend"]},
   {"id": "design", "words": ["design", "visual", "dashboard", "painel", "tema", "estetica"], "skills": ["frontend-design-direction", "impeccable-ui"], "domains": ["design"]},
   {"id": "landing", "words": ["landing", "portfolio", "marketing"], "skills": ["taste-frontend", "frontend-design-direction"]},
@@ -52,7 +52,8 @@
   {"id": "memory", "words": ["memoria-do-claude", "claude-mem"], "skills": ["claude-memory-strategy"]},
   {"id": "quota", "words": ["quota", "fallback", "modelo", "provider", "custo"], "skills": ["agent-fallback-router"]},
   {"id": "tokens", "words": ["tokens", "contexto", "output-extenso", "codeburn"], "skills": ["headroom", "codeburn-observability"]},
-  {"id": "aimarks", "words": ["marcas-de-ia", "metadados-de-ia", "watermark"], "skills": ["remove-ai-marks"]}
+  {"id": "aimarks", "words": ["marcas-de-ia", "metadados-de-ia", "watermark"], "skills": ["remove-ai-marks"]},
+  {"id": "runtime", "words": ["runtime", "checkpoint", "toolkit", "hook", "claude-cloud", "na-cloud", "o-guard", "do-guard", "no-guard"], "skills": ["quality-gate-runner", "security-quality-gate"]}
  ],
  "alternatives": {"playwright-mcp": "Playwright CLI", "context7-mcp": "Context7 CLI (context7-cli)", "github-mcp": "gh", "docker-mcp-toolkit": "CLI docker", "microsoft-learn-mcp": "documentação oficial na web", "database-readonly-mcp": "cliente SQL só de leitura", "chuck-mcp": "chuck-toolkit na linha de comandos"}
 }

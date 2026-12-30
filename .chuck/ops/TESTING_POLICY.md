@@ -56,6 +56,7 @@ docker compose up -d
 
 - Não inventar testes executados.
 - Não ocultar falhas.
+- Consolidar ou remover um teste só quando outro cobre o mesmo comportamento, casos negativos incluídos; nunca para esconder uma falha ou baixar a contagem.
 - Não colar logs extensos na resposta final.
 - Se o teste falhar por ambiente ausente, indicar a dependência em falta.
 - Se não houver manifesto de dependências, não instalar pacotes à sorte; propor manifesto adequado.

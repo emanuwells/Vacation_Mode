@@ -49,6 +49,14 @@ def _enough(coordinator, request_id, current):
         return False
 
 
+UNMET_CRITERION = "Cumprir o critério e verificar novamente."  # a recomendação que o `collab` põe num critério
+
+
+def unmet_criterion(finding):
+    """Um critério por cumprir é o estado do pedido, não um erro que se evite noutro."""
+    return finding.get("file") == "." and finding.get("recommendation") == UNMET_CRITERION
+
+
 def occurrence(request_id, packet):
     """A referência de um pacote concreto: o mesmo identificador pode servir outro noutra worktree."""
     born = packet.get("uid") or "%s|%s" % (packet.get("createdAt"), packet.get("base"))
@@ -245,6 +253,8 @@ class Coordinator:
             "interrupted": bool(stored.get("pendingAttempt")),
             "testFailure": (stored.get("testFailure") or {}).get("suite"),
             "blocking": [item["message"] for item in (rounds[-1]["findings"] if rounds else []) if item.get("blocking")][:5],
+            "errors": [item["message"] for item in (rounds[-1]["findings"] if rounds else [])
+                       if item.get("blocking") and not unmet_criterion(item)][:5],
         })
         return answer
 

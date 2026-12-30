@@ -268,6 +268,37 @@ export function cloudPermissions(canonical) {
   return { deny, ask: ['Bash(git push *)'] };
 }
 
+/** O hook de auditoria só grava se `.local/` existir, e um clone novo não a traz. Onde o projeto não a ignore, a
+ * exclusão fica no `info/exclude` deste clone, sem tocar em ficheiros versionados. */
+function prepareAudit(project) {
+  const directory = path.join(project, '.local');
+  if (fs.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('.local está ligado externamente.');
+  if (!ignored(project, '.local/audit.jsonl')) {
+    // Só o registo é excluído: o resto de `.local/` continua como o projeto o quer ver.
+    const exclude = path.resolve(project, git(project, 'rev-parse', '--git-path', 'info/exclude').stdout.trim());
+    const line = '/.local/audit.jsonl';
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    if (!readText(exclude).split(/\r?\n/).includes(line)) {
+      fs.appendFileSync(exclude, `${readText(exclude).endsWith('\n') || !exists(exclude) ? '' : '\n'}${line}\n`);
+    }
+  }
+  // Um ficheiro versionado ou uma regra `!` ganham à exclusão: sem o Git o ignorar de facto, não se cria a pasta.
+  if (hidden(project) && !exists(directory)) fs.mkdirSync(directory);
+}
+
+// Sem `--no-index`: um ficheiro versionado conta como não ignorado.
+const hidden = project => git(project, 'check-ignore', '-q', '--', '.local/audit.jsonl').status === 0;
+
+/** Pronta a gravar num ficheiro privado; que grava de facto só se vê numa sessão real. */
+function auditReady(project, runtimeDir) {
+  if (!exists(path.join(project, runtimeDir, 'hooks', 'audit.py'))) return false;
+  const directory = path.join(project, '.local');
+  const file = path.join(directory, 'audit.jsonl');
+  const target = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() || (target && !target.isFile()) || !hidden(project)) return false;
+  try { fs.accessSync(target ? file : directory, fs.constants.W_OK); return true; } catch { return false; }
+}
+
 /** Hook SessionStart na VM: junta os denies ao settings.local.json do clone, que é ignorado e desaparece com ela.
  * Usa as funções da ativação local; só muda o destino e a regra do push. */
 export function session(project, runtimeDir = '.chuck') {
@@ -281,6 +312,7 @@ export function session(project, runtimeDir = '.chuck') {
     const permissions = claudePermissions(current.permissions, cloudPermissions(canonicalSettings(project, runtimeDir)));
     writeSettings(file, { ...current, permissions, disableAllHooks: false });
   }
+  prepareAudit(project);
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: [
     ...(versioned ? ['ATENÇÃO: .claude/settings.local.json está versionado; as permissões da Cloud não foram aplicadas. Não escrevas e avisa o operador.'] : []),
     'Chuck na Cloud: antes de escrever, corre `node .chuck/tools/chuck-toolkit.mjs cloud canary --project .` (tem de ser recusado).',
@@ -341,6 +373,7 @@ export function doctor(project, runtimeDir = '.chuck') {
     entrypoints: entrypoints(project, runtimeDir),
     guard: guardSelfTest(project, runtimeDir),
     vmPermissions: cloud ? vmPermissions(local, canonicalSettings(project, runtimeDir)) : 'not-applicable',
+    audit: cloud ? (auditReady(project, runtimeDir) ? 'configured' : 'inactive') : 'not-applicable',
     tools: { node: process.version, python: python(), php: version('php', ['--version']), docker: version('docker', ['--version']) ? 'present-blocked-in-cloud' : 'absent' },
     graph: graphMode(project, runtimeDir),
     independentReviewer: cloud ? 'pending: a revisão faz-se no PC' : (agents().adapters.codex.installed ? 'installed' : 'unavailable'),
@@ -352,6 +385,7 @@ export function doctor(project, runtimeDir = '.chuck') {
   if (report.guard !== 'ok') reasons.push('o guard não respondeu como esperado');
   if (cloud && report.vmPermissions === 'missing') reasons.push('a sessão não aplicou as permissões da VM');
   if (cloud && report.vmPermissions === 'conflict') reasons.push('há uma recusa geral de git push que impede o envio com aprovação');
+  if (cloud && report.audit === 'inactive') reasons.push('a auditoria não grava: falta o hook, ou `.local/audit.jsonl` não é um ficheiro gravável e ignorado pelo Git');
   if (Number(report.runtime.manifest?.split('.')[0]) < 2 || report.runtime.manifest !== report.runtime.lock) reasons.push('manifesto e lock do runtime divergem');
   return { ...report, state: reasons.length ? 'pending' : 'ready', reasons };
 }

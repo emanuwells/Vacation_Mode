@@ -263,9 +263,10 @@ def build(coordinator, memory, checkpointer):
                             status="verified", evidence=["collab:%s revisão no digest %s pacote %s" % (
                                 state["request_id"], str(packet.get("digest"))[:12],
                                 str(packet.get("identity") or "")[:12])])
-        elif outcome == "blocked" and name != "stale":  # numa árvore mudada o contexto já não é o mesmo
+        # Numa árvore mudada o contexto já não é o mesmo; só critérios por cumprir não são um erro.
+        elif outcome == "blocked" and name != "stale" and not (packet.get("blocking") and packet.get("errors") == []):
             learned = learn(state, situation=state["objective"], action=state["objective"], outcome="failure",
-                            cause="; ".join(packet.get("blocking") or []) or reason,
+                            cause="; ".join(packet.get("errors") or packet.get("blocking") or []) or reason,
                             evidence=["collab:" + state["request_id"]])
         return {"outcome": outcome, "reason": reason, "learned": learned}
 

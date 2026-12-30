@@ -61,6 +61,13 @@ Antes de apagar, verificar:
 - fluxos de trabalho de CI/CD, Docker, deploy, infra ou produção;
 - qualquer item fora do âmbito do pedido cuja função não esteja clara.
 
+## Recursos locais e Docker
+
+- Sem perguntar, só o que o próprio pedido criou, sem dados que persistam nem outro utilizador.
+- Docker: identificar por projeto, etiqueta ou ID e remover os contentores e imagens de teste próprios sem uso. Nunca `prune` global. Volumes, bases de dados, imagens partilhadas, caches úteis, backups e logs de auditoria só com autorização.
+- Recursos anteriores ou de dono incerto: listar com o espaço estimado e pedir autorização.
+- Registar o que se removeu e se preservou, e o espaço recuperado quando for mensurável.
+
 ## Evidência Obrigatória
 
 Quando houver auditoria de limpeza, registar:

@@ -4,14 +4,21 @@ import datetime
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 
 def main():
     try:
         root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
-        path = root / ".local" / "audit.jsonl"
-        if not path.parent.is_dir():
+        directory = root / ".local"
+        path = directory / "audit.jsonl"
+        if directory.is_symlink() or not directory.is_dir() or path.is_symlink():
+            return 0
+        # Num repositório só se escreve no que o Git confirma ignorar: um erro do Git não é confirmação.
+        if (root / ".git").exists() and subprocess.run(
+                ["git", "-C", str(root), "check-ignore", "-q", "--", ".local/audit.jsonl"],
+                capture_output=True, timeout=5).returncode != 0:
             return 0
         event = json.loads(sys.stdin.read(1024 * 1024))
         tool = event.get("tool_name", "unknown")
@@ -20,7 +27,7 @@ def main():
         outcome = event.get("tool_response", {})
         item = {"utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "tool": tool, "response_present": outcome is not None}
-        fd = os.open(str(path), os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        fd = os.open(str(path), os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             os.write(fd, (json.dumps(item) + "\n").encode())
         finally:

@@ -92,15 +92,30 @@ for (const rawValue of paths) {
   }
 }
 
-if (tool !== 'Bash') process.exit(0);
+if (tool !== 'Bash' && tool !== 'PowerShell') process.exit(0);
 
 const command = String(toolInput.command || '').trim();
 const normalized = command.replace(/\s+/g, ' ');
+// Em PowerShell, `rm`, `del` e os parâmetros abreviados são o Remove-Item: as regras aplicam-se também à forma longa.
+const longForm = tool === 'PowerShell'
+  ? command.replace(/(^|[;&|{(\n]\s*)(?:ri|rm|rd|rmdir|del|erase)(?=\s)/gi, '$1Remove-Item')
+    .replace(/(\s)-(?:r|re|rec|recu|recur|recurs)(?![\w-])/gi, '$1-Recurse')
+    .replace(/(\s)-(?:fo|for|forc)(?![\w-])/gi, '$1-Force')
+  : command;
+const expanded = longForm.replace(/\s+/g, ' ');
+// A raiz de um volume como alvo vale em qualquer posição do comando, antes ou depois das opções.
+const volumeRoot = /(?<=[\s"'=:,])(?:[a-z]:[\\/]?\*?|[\\/]\*?)(?=["']?(?:[\s,)}]|$))/i;
+const statements = text => text.replace(/[`\\]\r?\n/g, ' ').split(/[;\n|&]+/);
+const has = (text, ...patterns) => patterns.every(pattern => pattern.test(text));
+const removesRoot = statements(longForm).some(part => has(part, /\bremove-item\b/i, /(?<!\S)-recurse\b/i, /(?<!\S)-force\b/i, volumeRoot))
+  || statements(command).some(part => has(part, /\b(?:del|erase|rd|rmdir)\b/i, /(?<!\S)\/s\b/i, /(?<!\S)\/q\b/i, volumeRoot));
 const catastrophic = [
   { pattern: /(^|[;&|]\s*)rm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\s+(?:--\s+)?\/(?:\s|$)/i, reason: 'Remoção recursiva da raiz do sistema.' },
-  { pattern: /\b(?:format|format-volume|clear-disk|initialize-disk)\b/i, reason: 'Formatação ou inicialização destrutiva de disco.' },
+  { pattern: /\b(?:format-volume|clear-disk|initialize-disk)\b/i, reason: 'Formatação ou inicialização destrutiva de disco.' },
+  // O `format` do Windows leva o volume como alvo; `--format=` e `-Format` são opções de outros comandos.
+  { pattern: /(?<![-\w.])format(?:\.com|\.exe)?["']?\s+(?:\/\S+\s+)*["']?(?:[a-z]:(?![\\/]?[^\s"';&|\\/])|%\w+%|\$[\w:{}]+|\\\\\?\\volume\{)/i, reason: 'Formatação ou inicialização destrutiva de disco.' },
   { pattern: /(^|[;&|]\s*)diskpart(?:\.exe)?\b/i, reason: 'Execução de diskpart bloqueada.' },
-  { pattern: /\bremove-item\b[^\n]*(?:-recurse\b[^\n]*-force|-force\b[^\n]*-recurse)[^\n]*(?:[a-z]:\\?\s*$|[a-z]:\\\*|\/\s*$)/i, reason: 'Remove-Item destrutivo sobre a raiz de um volume.' },
+  { pattern: /\bremove-item\b[^\n]*(?:-recurse\b[^\n]*-force|-force\b[^\n]*-recurse)[^\n]*(?:[a-z]:\\?\s*$|[a-z]:\\\*|(?<![^\s"'=:])(?:\.{1,2}|~|\*|\$\{?[\w:]+\}?)?\/\s*$)/i, reason: 'Remove-Item destrutivo sobre a raiz de um volume.' },
   { pattern: /\b(?:del|erase|rd|rmdir)\b[^\n]*\/(?:s|q)[^\n]*\/(?:s|q)[^\n]*(?:[a-z]:\\\*|[a-z]:\\?\s*$)/i, reason: 'Remoção destrutiva sobre a raiz de um volume.' },
   { pattern: /\bgit\s+clean\b[^\n]*-[a-z]*f[a-z]*[dx][a-z]*/i, reason: 'git clean pode eliminar ficheiros não rastreados sem recuperação.' },
   { pattern: /\bgit\s+reset\s+--hard\b/i, reason: 'git reset --hard descarta alterações locais.' },
@@ -130,13 +145,14 @@ const confirmationRequired = [
   { pattern: /\b(?:stop-computer|restart-computer)\b/i, reason: 'Desligar/reiniciar o sistema requer confirmação.' }
 ];
 
-const catastrophicReason = firstMatch(normalized, catastrophic);
+const catastrophicReason = firstMatch(normalized, catastrophic) || firstMatch(expanded, catastrophic)
+  || (removesRoot ? 'Remoção destrutiva sobre a raiz de um volume.' : '');
 if (catastrophicReason) {
   decide('deny', `${catastrophicReason} Usa uma alternativa reversível e apresenta rollback.`);
   process.exit(0);
 }
 
-const confirmationReason = firstMatch(normalized, confirmationRequired);
+const confirmationReason = firstMatch(normalized, confirmationRequired) || firstMatch(expanded, confirmationRequired);
 if (confirmationReason) {
   decide('ask', `${confirmationReason} Confirma explicitamente impacto, âmbito e rollback antes de executar.`);
   process.exit(0);

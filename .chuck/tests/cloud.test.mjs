@@ -13,7 +13,7 @@ const toolkit = path.join(root, '.chuck', 'tools', 'chuck-toolkit.mjs');
 const canonical = JSON.parse(fs.readFileSync(path.join(root, '.chuck', 'adapters', 'claude', 'settings.json'), 'utf8'));
 const RUNTIME = ['.chuck/AGENTS.md', '.chuck/agent-entrypoint.md', '.chuck/manifest.json', '.chuck/toolkit-lock.json', '.chuck/core/collaboration.json',
   '.chuck/adapters/claude/settings.json', '.chuck/adapters/claude/user-skills/chuck/SKILL.md', '.chuck/hooks/run.sh', '.chuck/hooks/guard.py',
-  '.chuck/extensions/hooks/memory-recall/handler.mjs', '.chuck/extensions/hooks/memory-recall/hook.json'];
+  '.chuck/hooks/audit.py', '.chuck/extensions/hooks/memory-recall/handler.mjs', '.chuck/extensions/hooks/memory-recall/hook.json'];
 const local = { ...process.env, CHUCK_MEMORY: 'off', CHUCK_CLAUDE_BIN: path.join(os.tmpdir(), 'chuck-test-model-disabled') };
 delete local.CLAUDE_CODE_REMOTE;
 const cloud = { ...local, CLAUDE_CODE_REMOTE: 'true' };
@@ -304,6 +304,64 @@ test('a sessão na VM junta os denies canónicos e troca a recusa do push por ap
   assert.equal(fs.readFileSync(path.join(project, '.claude/settings.local.json'), 'utf8'), first);
   assert.deepEqual(JSON.parse(first).permissions.allow, ['Bash(ls)']);
   assert.equal(git(project, 'status', '--porcelain'), '');
+});
+
+test('a auditoria grava num clone novo da VM, mesmo que o projeto não ignore .local, sem sujar a árvore', t => {
+  const project = makeProject(t, { ignore: '/.claude/\n/.chuck/state/collab/\n' });
+  ok(project, ['cloud', 'enable', '--apply']);
+  commit(project, 'ativa a Cloud');
+  const audit = () => spawnSync('bash', ['.chuck/hooks/run.sh', 'audit'], { cwd: project, encoding: 'utf8',
+    input: JSON.stringify({ tool_name: 'Bash', tool_response: {} }), env: { ...cloud, CLAUDE_PROJECT_DIR: project } });
+  assert.equal(audit().status, 0);
+  assert.ok(!fs.existsSync(path.join(project, '.local')), 'sem a sessão não há onde gravar');
+  ok(project, ['cloud', 'session'], cloud);
+  ok(project, ['cloud', 'session'], cloud);
+  assert.equal(audit().status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.local/audit.jsonl'), 'utf8').trim()).tool, 'Bash');
+  assert.equal(git(project, 'status', '--porcelain'), '');
+  assert.equal(fs.readFileSync(path.join(project, '.git/info/exclude'), 'utf8').split('\n').filter(line => line === '/.local/audit.jsonl').length, 1);
+  assert.equal(JSON.parse(run(project, ['cloud', 'doctor'], cloud).stdout).audit, 'configured');
+});
+
+test('a auditoria não escreve num registo versionado nem contra uma regra de inclusão, e o doctor di-lo', t => {
+  const audit = project => spawnSync('bash', ['.chuck/hooks/run.sh', 'audit'], { cwd: project, encoding: 'utf8',
+    input: JSON.stringify({ tool_name: 'Bash', tool_response: {} }), env: { ...cloud, CLAUDE_PROJECT_DIR: project } });
+  const versioned = makeProject(t, { ignore: '/.claude/\n/.chuck/state/collab/\n' });
+  ok(versioned, ['cloud', 'enable', '--apply']);
+  fs.mkdirSync(path.join(versioned, '.local'));
+  fs.writeFileSync(path.join(versioned, '.local/audit.jsonl'), '');
+  commit(versioned, 'registo versionado por engano');
+  const included = makeProject(t, { ignore: '/.claude/\n/.chuck/state/collab/\n!audit.jsonl\n' });
+  ok(included, ['cloud', 'enable', '--apply']);
+  for (const project of [versioned, included]) {
+    ok(project, ['cloud', 'session'], cloud);
+    ok(project, ['cloud', 'session'], cloud);
+    assert.equal(audit(project).status, 0);
+    assert.equal(JSON.parse(run(project, ['cloud', 'doctor'], cloud).stdout).audit, 'inactive');
+  }
+  assert.equal(fs.readFileSync(path.join(versioned, '.local/audit.jsonl'), 'utf8'), '');
+  assert.ok(!fs.existsSync(path.join(included, '.local')));
+  const exclude = fs.readFileSync(path.join(included, '.git/info/exclude'), 'utf8').split('\n');
+  assert.equal(exclude.filter(line => line === '/.local/audit.jsonl').length, 1, 'não repete a exclusão a cada sessão');
+});
+
+test('outros ficheiros de .local continuam visíveis, um erro do Git não deixa gravar e sem o hook não há auditoria', t => {
+  const project = makeProject(t, { ignore: '/.claude/\n/.chuck/state/collab/\n' });
+  ok(project, ['cloud', 'enable', '--apply']);
+  commit(project, 'ativa a Cloud');
+  ok(project, ['cloud', 'session'], cloud);
+  fs.writeFileSync(path.join(project, '.local/nota.txt'), 'do projeto');
+  assert.match(git(project, 'status', '--porcelain', '--untracked-files=all'), /\.local\/nota\.txt/);
+  const audit = () => spawnSync('bash', ['.chuck/hooks/run.sh', 'audit'], { cwd: project, encoding: 'utf8',
+    input: JSON.stringify({ tool_name: 'Bash', tool_response: {} }), env: { ...cloud, CLAUDE_PROJECT_DIR: project } });
+  const index = path.join(project, '.git/index');
+  const good = fs.readFileSync(index);
+  fs.writeFileSync(index, 'corrompido');
+  assert.equal(audit().status, 0);
+  assert.ok(!fs.existsSync(path.join(project, '.local/audit.jsonl')));
+  fs.writeFileSync(index, good);
+  fs.rmSync(path.join(project, '.chuck/hooks/audit.py'));
+  assert.equal(JSON.parse(run(project, ['cloud', 'doctor'], cloud).stdout).audit, 'inactive');
 });
 
 test('o canário só falha quando corre dentro da Cloud', t => {

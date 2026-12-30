@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.6.0
+ * Chuck runtime 2.7.0
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.
@@ -326,12 +326,11 @@ function printPlan(title, actions) {
   }
 }
 
-/** Executa um plano apply/sync. */
-function executeApply(project, mode, template) {
+/** Executa o plano apply/sync já calculado e mostrado; voltar a planear relê todos os ficheiros geridos. */
+function executeApply(project, mode, { actions, newLock }) {
   const id = stamp();
   const previous = readLock(project);
   const candidateRoot = path.join(project, '.chuck', 'migration', 'candidates', id);
-  const { actions, newLock } = planApply(project, mode, template);
 
   for (const action of actions) {
     if (['create', 'update', 'refresh-canonical', 'create-root'].includes(action.type)) {
@@ -366,7 +365,7 @@ function applyCommand(project, mode, template, doApply) {
   printPlan('SIMULAÇÃO — nada foi alterado', plan.actions);
   if (doApply) {
     if (mode === 'sync') assertSyncGitPreflight(project);
-    executeApply(project, mode, template);
+    executeApply(project, mode, plan);
   } else console.log('\nPara aplicar, repete com --apply.');
 }
 

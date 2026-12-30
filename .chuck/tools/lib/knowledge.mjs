@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { matchesContent } from './distribution.mjs';
 
 const TYPES = new Set(['architecture', 'component', 'integration', 'decision', 'incident', 'lesson', 'operation']);
 const STATUSES = new Set(['active', 'draft', 'deprecated', 'superseded', 'resolved']);
@@ -204,7 +205,10 @@ function validate(project) {
       if (!fs.existsSync(target)) warnings.push(`FONTE LOCAL INEXISTENTE: ${source.id} -> ${source.path}`);
       else if (source.hash) {
         const currentHash = sourceHash(project, source.path);
-        if (currentHash && currentHash !== source.hash) {
+        // Um ficheiro igual com outros fins de linha (Windows e Linux) não mudou.
+        const sameText = currentHash && fs.statSync(target).isFile() &&
+          matchesContent(fs.readFileSync(target), source.hash.replace(/^sha256:/, ''));
+        if (currentHash && currentHash !== source.hash && !sameText) {
           stale.push({ id: source.id, path: source.path, expected: source.hash, actual: currentHash });
           warnings.push(`FONTE ALTERADA DESDE A VERIFICAÇÃO: ${source.id}`);
         }

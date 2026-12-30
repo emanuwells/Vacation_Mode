@@ -16,7 +16,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from coordinator import occurrence
+from coordinator import occurrence, unmet_criterion
 from inputs import ROUTE_VALUES, environment_name, redact_secrets
 
 STATUSES = ("observation", "hypothesis", "verified", "obsolete", "contradicted")
@@ -472,6 +472,8 @@ def learn_packet(memory, project, request_id, coordinator, outcome=True, closing
 
     for round_ in packet.get("rounds") or []:
         for item in [item for item in round_.get("findings") or [] if item.get("blocking")]:
+            if unmet_criterion(item):
+                continue
             keep("collab:%s ronda %s finding %s" % (request, round_.get("n"), item.get("fp")), round_.get("head"),
                  situation=item["message"], action="corrigir " + str(item.get("file") or "."), outcome="failure",
                  cause=item["message"], fix=item.get("recommendation"), prevention=item.get("recommendation"))
@@ -490,8 +492,13 @@ def learn_packet(memory, project, request_id, coordinator, outcome=True, closing
                  situation=objective, action=objective, outcome="success", status="verified",
                  fix=notes[-1] if notes else "")
         elif current["state"] == "escalated":
-            keep("collab:%s escalado" % request, None, situation=objective, action=objective, outcome="failure",
-                 cause="; ".join(current.get("blocking") or []) or packet.get("reason"))
+            rounds = packet.get("rounds") or []
+            left = [item for item in (rounds[-1].get("findings") or [] if rounds else []) if item.get("blocking")]
+            errors = [item.get("message") for item in left if not unmet_criterion(item)]
+            # Só critérios por cumprir: não há erro a lembrar.
+            if errors or not left:
+                keep("collab:%s escalado" % request, None, situation=objective, action=objective, outcome="failure",
+                     cause="; ".join(errors[:5]) or "; ".join(current.get("blocking") or []) or packet.get("reason"))
     return learned
 
 
