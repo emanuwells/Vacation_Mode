@@ -158,6 +158,24 @@ test('configure instala o plugin, atualiza o já instalado e só o confirma na v
   assert.equal(result.status,0,result.stderr); assert.match(result.stdout,done); assert.ok(!fs.existsSync(obsolete));
   result=configure({FAKE_LIST:'broken'});
   assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/POR CONFIRMAR/); assert.doesNotMatch(result.stdout,done);
+
+  // Uma skill pessoal que é uma ligação (setup_agents.py) fica como está, aponte para onde apontar.
+  const skill=path.join(home,'.claude','skills','chuck'); const other=path.join(home,'outro-checkout');
+  fs.rmSync(skill,{recursive:true,force:true}); fs.mkdirSync(other); fs.writeFileSync(path.join(other,'SKILL.md'),'outra versão');
+  fs.symlinkSync(other,skill,'junction');
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/LIGAÇÃO MANTIDA: Claude Code — \/chuck/);
+  assert.ok(fs.lstatSync(skill).isSymbolicLink()); assert.equal(fs.readFileSync(path.join(other,'SKILL.md'),'utf8'),'outra versão');
+  fs.cpSync(path.join(root,'.chuck/adapters/claude/user-skills/chuck'),other,{recursive:true,force:true});
+  fs.symlinkSync(other,path.join(other,'ciclo'),'junction');
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/JÁ CONFIGURADO: Claude Code — \/chuck/);
+  fs.rmSync(other,{recursive:true,force:true});
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/LIGAÇÃO MANTIDA/); assert.ok(fs.lstatSync(skill).isSymbolicLink());
+  const file=path.join(home,'um-ficheiro'); fs.writeFileSync(file,'x'); fs.unlinkSync(skill); fs.symlinkSync(file,skill,'junction');
+  result=configure();
+  assert.equal(result.status,0,result.stderr); assert.match(result.stdout,/LIGAÇÃO MANTIDA/); assert.equal(fs.readFileSync(file,'utf8'),'x');
 });
 
 test('output profile ativa escrita pelo prompt e pelo ficheiro', () => {

@@ -1127,6 +1127,16 @@ function configure(args, doApply) {
         console.log(`JÁ CONFIGURADO: ${plan.name}`);
         continue;
       }
+      // Uma ligação é do operador (setup_agents.py): fica como está e o destino não é tocado.
+      if (fs.lstatSync(plan.target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        // Lê só os ficheiros da origem: o destino não se percorre, e o que não se conseguir ler fica por confirmar.
+        const same = pluginFiles(plan.source).every(name => {
+          try { return fs.readFileSync(path.join(plan.source, name)).equals(fs.readFileSync(path.join(plan.target, name))); } catch { return false; }
+        });
+        console.log(same ? `JÁ CONFIGURADO: ${plan.name}`
+          : `LIGAÇÃO MANTIDA: ${plan.name} aponta para ${fs.readlinkSync(plan.target)}; o conteúdo desta origem não foi confirmado lá.`);
+        continue;
+      }
       if (fs.existsSync(plan.target)) copyTree(plan.target, path.join(USER_HOME, '.chuck-ai', 'backups', id, 'claude', 'skills', path.basename(plan.target)), true);
       copyTree(plan.source, plan.target, true);
       console.log(`CONFIGURADO: ${plan.name}`);
