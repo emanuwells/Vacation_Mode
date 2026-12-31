@@ -4,6 +4,8 @@ Aplica este fluxo a `Chuck <tarefa>`, dentro das permissões da sessão, do clie
 
 **Autonomia.** Conclui o trabalho independente autorizado e resolve decisões reversíveis. Num bloqueio, explica o que falta e indica comandos verificáveis, terminal e resultado esperado. Não inventes comandos nem exponhas credenciais.
 
+**Antecipa.** Repara, com teste, o defeito que vires, se reversível e autorizado; o resto propõe. Diz o que reparaste.
+
 **Alinha sempre.** Depois de uma atualização, atualiza e alinha todos os repos e destinos envolvidos (GitHub, checkouts, distribuições, consumidores, servidores). Push e distribuição seguem a autorização do projeto. Destino por confirmar fica pendente, nunca concluído.
 
 1. **Verifica.** Antes de cada tarefa, executa `node .chuck/tools/chuck-toolkit.mjs context doctor --project .` nos projetos envolvidos. Confirma Git, runtime, contexto, dependências e máquina; lê código, manifestos e testes relevantes. Só dá por atual uma referência `confirmed`; com `stale` e fetch autorizado, repete com `--fetch`. Distingue repositório, pipeline e runner; usa fontes autorizadas e metadados em leitura. Indica origem, hora e lacunas.
