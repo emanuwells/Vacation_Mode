@@ -9,5 +9,5 @@ Só numa sessão Cloud (`CLAUDE_CODE_REMOTE=true`); fora dela ignora estes ponto
 - O trabalho é desenvolvimento isolado: não contactes produção. Sem o revisor independente que o perfil exige, o pedido fica pendente.
 - Antes de terminar, grava `node .chuck/tools/chuck-toolkit.mjs collab checkpoint export --project . --id <id> --next "..."`, faz commit e pede a aprovação de `git push -u origin claude/<nome>`.
 
-@AGENTS.md
+@../AGENTS.md
 <!-- /chuck:cloud -->

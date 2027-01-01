@@ -40,6 +40,7 @@ Calendário de férias.*
 Vacation_Mode_EF.js
 /.claude/*
 !/.claude/settings.json
+!/.claude/CLAUDE.md
 !/.claude/skills/
 /.claude/skills/*
 !/.claude/skills/chuck/
