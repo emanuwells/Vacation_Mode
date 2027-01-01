@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GATE, allowIgnore, bootstrap, cloudPermissions, mergeSettings, projection, vmPermissions } from '../tools/lib/cloud.mjs';
+import { GATE, allowIgnore, bootstrap, cloudPermissions, exportIgnore, mergeSettings, projection, vmPermissions } from '../tools/lib/cloud.mjs';
 import { digestOf, repoSlug } from '../tools/lib/checkpoint.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -89,7 +89,7 @@ test('ativar simula por omissão, preserva a configuração local e repetir não
   write(project, '.claude/settings.json', JSON.stringify({ permissions: { deny: ['Bash(meu *)'], defaultMode: 'plan' }, model: 'x', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'meu-stop' }] }] } }));
   write(project, '.claude/settings.local.json', JSON.stringify({ permissions: { allow: ['Bash(ls)'], defaultMode: 'default' } }));
   assert.equal(ok(project, ['cloud', 'enable']).applied, false);
-  assert.ok(!fs.existsSync(path.join(project, 'CLAUDE.md')));
+  assert.ok(!fs.existsSync(path.join(project, '.claude/CLAUDE.md')));
   assert.equal(json(path.join(project, '.claude/settings.json')).model, 'x');
 
   assert.equal(ok(project, ['cloud', 'enable', '--apply']).applied, true);
@@ -104,7 +104,7 @@ test('ativar simula por omissão, preserva a configuração local e repetir não
   assert.deepEqual(ok(project, ['cloud', 'enable', '--apply']).actions, []);
 
   const changed = git(project, 'status', '--porcelain', '--untracked-files=all').split('\n').map(line => line.trim().replace(/^\S+\s+/, ''));
-  assert.deepEqual(changed.sort(), ['.claude/settings.json', '.claude/skills/chuck/SKILL.md', '.gitattributes', '.gitignore', 'CLAUDE.md']);
+  assert.deepEqual(changed.sort(), ['.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md', '.gitattributes', '.gitignore']);
 });
 
 // Falha a última escrita da ativação, já com o settings.json substituído; igual em Windows e Linux.
@@ -121,7 +121,7 @@ test('uma falha de escrita a meio da ativação repõe a configuração privada 
   assert.equal(fs.readFileSync(path.join(project, '.claude/settings.json'), 'utf8'), own);
   assert.equal(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), ignore);
   assert.deepEqual(fs.readdirSync(path.join(project, '.claude')).filter(name => name !== 'skills'), ['settings.json']);
-  assert.ok(!fs.existsSync(path.join(project, 'CLAUDE.md')));
+  assert.ok(!fs.existsSync(path.join(project, '.claude/CLAUDE.md')));
   assert.equal(git(project, 'status', '--porcelain').trim(), '');
 });
 
@@ -188,6 +188,133 @@ test('ativar mantém o CLAUDE.md do projeto, condiciona as instruções à Cloud
   assert.ok(!fs.existsSync(path.join(other, '.claude/settings.json')));
 });
 
+// Reproduz o que a ativação anterior deixava: o bloco sozinho num CLAUDE.md na raiz.
+const oldLayout = t => {
+  const project = makeProject(t);
+  write(project, 'AGENTS.md', '# Regras para o Codex\n');
+  commit(project, 'regras');
+  ok(project, ['cloud', 'enable', '--apply']);
+  const nested = path.join(project, '.claude/CLAUDE.md');
+  write(project, 'CLAUDE.md', fs.readFileSync(nested, 'utf8').replace('@../AGENTS.md', '@AGENTS.md'));
+  fs.rmSync(nested);
+  for (const [file, from, to] of [['.gitignore', '!/.claude/CLAUDE.md\n', ''], ['.gitattributes', '/.claude/CLAUDE.md ', '/CLAUDE.md ']]) {
+    write(project, file, fs.readFileSync(path.join(project, file), 'utf8').replace(from, to));
+  }
+  commit(project, 'ativa a Cloud como antes');
+  return project;
+};
+
+test('um CLAUDE.md da raiz só com o bloco passa para .claude/, e uma falha repõe-no', t => {
+  const project = oldLayout(t);
+  const before = fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8');
+  assert.equal(JSON.parse(run(project, ['cloud', 'doctor']).stdout).entrypoints.claudeMd, 'missing');
+
+  write(project, '.claude/skills/chuck/SKILL.md', '<!-- chuck:cloud -->\nantiga\n');
+  assert.match(run(project, ['cloud', 'enable', '--apply'], preload(failSkill)).stderr, /disco cheio/);
+  assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), before);
+  assert.ok(!fs.existsSync(path.join(project, '.claude/CLAUDE.md')));
+  git(project, 'checkout', '--', '.claude/skills/chuck/SKILL.md');
+
+  assert.ok(ok(project, ['cloud', 'enable', '--apply']).actions.includes('remover CLAUDE.md'));
+  assert.ok(!fs.existsSync(path.join(project, 'CLAUDE.md')));
+  assert.match(fs.readFileSync(path.join(project, '.claude/CLAUDE.md'), 'utf8'), /^@\.\.\/AGENTS\.md$/m);
+  assert.doesNotMatch(fs.readFileSync(path.join(project, '.gitattributes'), 'utf8'), /^\/CLAUDE\.md /m);
+  commit(project, 'move o CLAUDE.md');
+  assert.deepEqual(ok(project, ['cloud', 'enable', '--apply']).actions, []);
+  assert.deepEqual(JSON.parse(run(project, ['cloud', 'doctor']).stdout).entrypoints, { claudeMd: 'ok', settings: 'ok', skill: 'ok' });
+  const archived = spawnSync('git', ['archive', 'HEAD'], { cwd: project, encoding: 'latin1', maxBuffer: 32 * 1024 * 1024 });
+  assert.ok(!archived.stdout.includes('.claude/CLAUDE.md\0'));
+
+  // Se o projeto passar a ter texto próprio na raiz, o bloco volta para lá e não fica em dois sítios.
+  write(project, 'CLAUDE.md', '# Do projeto\n');
+  ok(project, ['cloud', 'enable', '--apply']);
+  assert.match(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), /^# Do projeto[\s\S]+<!-- chuck:cloud -->[\s\S]+^@AGENTS\.md$/m);
+  assert.ok(!fs.existsSync(path.join(project, '.claude/CLAUDE.md')));
+  assert.doesNotMatch(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), /^!\/\.claude\/CLAUDE\.md$/m);
+});
+
+test('um marcador sem par pára a ativação sem apagar o bloco válido, e o bloco nunca fica em dois sítios', t => {
+  const project = enabled(t);
+  const nested = path.join(project, '.claude/CLAUDE.md');
+  const block = fs.readFileSync(nested, 'utf8');
+  for (const relative of ['CLAUDE.md', '.claude/CLAUDE.md']) {
+    write(project, relative, '<!-- chuck:cloud -->\ncortado\n');
+    const result = run(project, ['cloud', 'enable', '--apply']);
+    assert.match(result.stderr, /marcadores do bloco Chuck incompletos/, relative);
+    if (relative === 'CLAUDE.md') assert.equal(fs.readFileSync(nested, 'utf8'), block);
+    git(project, 'checkout', '--', '.claude/CLAUDE.md');
+    fs.rmSync(path.join(project, 'CLAUDE.md'), { force: true });
+  }
+
+  write(project, '.claude/CLAUDE.md', `# Notas da equipa\n\n${block}`);
+  commit(project, 'notas em .claude');
+  write(project, 'CLAUDE.md', '# Do projeto\n');
+  ok(project, ['cloud', 'enable', '--apply']);
+  assert.equal(fs.readFileSync(nested, 'utf8'), '# Notas da equipa\n');
+  assert.match(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), /<!-- chuck:cloud -->/);
+  assert.deepEqual(ok(project, ['cloud', 'enable', '--apply']).actions, []);
+});
+
+test('retirar uma exclusão de arquivo não muda os fins de linha das outras', () => {
+  const before = 'a\r\n/CLAUDE.md export-ignore\r\nb eol=lf\n';
+  assert.equal(exportIgnore(before, [], ['CLAUDE.md']), 'a\r\nb eol=lf\n');
+  assert.equal(exportIgnore(before, ['x'], ['CLAUDE.md']), 'a\r\nb eol=lf\n/x export-ignore\r\n');
+});
+
+test('marcadores a mais recusam a ativação sem perder o texto do projeto', t => {
+  const project = enabled(t);
+  const block = fs.readFileSync(path.join(project, '.claude/CLAUDE.md'), 'utf8');
+  for (const relative of ['CLAUDE.md', '.claude/CLAUDE.md']) {
+    const content = `<!-- chuck:cloud -->\ntexto do projeto\n${block}`;
+    write(project, relative, content);
+    assert.match(run(project, ['cloud', 'enable', '--apply']).stderr, /marcadores do bloco Chuck incompletos/, relative);
+    assert.equal(fs.readFileSync(path.join(project, relative), 'utf8'), content);
+    git(project, 'checkout', '--', '.claude/CLAUDE.md');
+    fs.rmSync(path.join(project, 'CLAUDE.md'), { force: true });
+  }
+});
+
+test('o doctor não dá por certo um bloco repetido, cortado ou com o import antigo', t => {
+  const project = makeProject(t);
+  write(project, 'AGENTS.md', '# Regras para o Codex\n');
+  commit(project, 'regras');
+  ok(project, ['cloud', 'enable', '--apply']);
+  commit(project, 'ativa a Cloud');
+  const state = () => JSON.parse(run(project, ['cloud', 'doctor']).stdout).entrypoints.claudeMd;
+  const block = fs.readFileSync(path.join(project, '.claude/CLAUDE.md'), 'utf8');
+  assert.equal(state(), 'ok');
+  write(project, '.claude/CLAUDE.md', block.replaceAll('\n', '\r\n'));
+  assert.equal(state(), 'ok', 'os fins de linha não contam');
+  write(project, 'CLAUDE.md', `# Do projeto\n\n${block}`);
+  assert.equal(state(), 'drift', 'bloco nos dois locais');
+  fs.rmSync(path.join(project, 'CLAUDE.md'));
+  for (const wrong of [block.replace('<!-- /chuck:cloud -->', ''), block.replace('@../AGENTS.md', '@AGENTS.md')]) {
+    write(project, '.claude/CLAUDE.md', wrong);
+    assert.equal(state(), 'drift', wrong);
+  }
+});
+
+test('um .claude/CLAUDE.md privado não é publicado: a ativação recusa sem escrever', t => {
+  const project = makeProject(t);
+  write(project, '.claude/CLAUDE.md', 'notas pessoais\n');
+  const result = run(project, ['cloud', 'enable', '--apply']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /próprio e fora do Git/);
+  assert.equal(fs.readFileSync(path.join(project, '.claude/CLAUDE.md'), 'utf8'), 'notas pessoais\n');
+  assert.equal(git(project, 'status', '--porcelain'), '');
+
+  // Com texto próprio na raiz o bloco fica lá, e o privado continua ignorado.
+  write(project, 'CLAUDE.md', '# Do projeto\n');
+  ok(project, ['cloud', 'enable', '--apply']);
+  assert.doesNotMatch(git(project, 'status', '--porcelain', '--untracked-files=all'), /\.claude\/CLAUDE\.md/);
+
+  // Nem para tirar um bloco repetido se reescreve um ficheiro privado.
+  const notes = `notas pessoais\n${fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8')}`;
+  write(project, '.claude/CLAUDE.md', notes);
+  assert.match(run(project, ['cloud', 'enable', '--apply']).stderr, /próprio e fora do Git/);
+  assert.equal(fs.readFileSync(path.join(project, '.claude/CLAUDE.md'), 'utf8'), notes);
+});
+
 test('configuração própria já versionada interrompe a ativação sem escrever nada', t => {
   const shared = makeProject(t, { ignore: '.local/\n' });
   write(shared, '.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(equipa *)'] } }));
@@ -223,7 +350,7 @@ test('a lista de exclusões publica só os três ficheiros e um .gitignore que a
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), before);
   assert.equal(fs.readFileSync(path.join(project, '.claude/settings.json'), 'utf8'), '{"model":"x"}');
-  assert.ok(!fs.existsSync(path.join(project, 'CLAUDE.md')));
+  assert.ok(!fs.existsSync(path.join(project, '.claude/CLAUDE.md')));
 });
 
 test('depois de ativada, a ativação local não reescreve nem volta a ignorar os versionados', t => {
@@ -245,7 +372,8 @@ test('depois de ativada, a ativação local não reescreve nem volta a ignorar o
 
 test('um clone limpo, sem configuração pessoal, recebe os entrypoints e fica limpo', t => {
   const copy = clone(t, enabled(t));
-  for (const relative of ['CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md']) assert.ok(fs.existsSync(path.join(copy, relative)), relative);
+  for (const relative of ['.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md']) assert.ok(fs.existsSync(path.join(copy, relative)), relative);
+  assert.ok(!fs.existsSync(path.join(copy, 'CLAUDE.md')), 'a raiz fica limpa');
   assert.equal(git(copy, 'status', '--porcelain'), '');
   const report = JSON.parse(run(copy, ['cloud', 'doctor']).stdout);
   assert.deepEqual(report.entrypoints, { claudeMd: 'ok', settings: 'ok', skill: 'ok' });
@@ -259,7 +387,7 @@ test('os ficheiros da Cloud não entram nos arquivos de publicação', t => {
   const archived = spawnSync('git', ['archive', 'HEAD'], { cwd: project, encoding: 'latin1', maxBuffer: 32 * 1024 * 1024 });
   assert.equal(archived.status, 0, archived.stderr);
   assert.ok(archived.stdout.includes('src/app.txt\0'));
-  for (const name of ['CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md']) assert.ok(!archived.stdout.includes(`${name}\0`), name);
+  for (const name of ['.claude/CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md']) assert.ok(!archived.stdout.includes(`${name}\0`), name);
 });
 
 test('um merge que proteja os ignorados pára antes de substituir um settings local', t => {

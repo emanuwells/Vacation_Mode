@@ -42,10 +42,13 @@ test('raiz contém apenas entrypoints gerados para o contrato canónico', () => 
   for (const relative of ['GEMINI.md','.cursor','.codex','.gemini']) assert.equal(fs.existsSync(relative), false, relative);
   if (fs.existsSync('AGENTS.md')) assert.match(fs.readFileSync('AGENTS.md', 'utf8'), /\.chuck\/AGENTS.md/);
   // O CLAUDE.md só existe com a Cloud ativada, e é um ponteiro curto: o contrato não se duplica.
-  if (fs.existsSync('CLAUDE.md')) {
-    const pointer = fs.readFileSync('CLAUDE.md', 'utf8');
-    assert.match(pointer, /<!-- chuck:cloud -->[\s\S]*\.chuck\/AGENTS\.md/);
-    assert.ok(pointer.split(/\s+/).length <= 150, 'ponteiro demasiado longo');
+  for (const relative of ['CLAUDE.md', '.claude/CLAUDE.md']) {
+    if (!fs.existsSync(relative)) continue;
+    // O resto do ficheiro é do projeto: só o bloco gerado é um ponteiro.
+    const block = /<!-- chuck:cloud -->[\s\S]*?<!-- \/chuck:cloud -->/.exec(fs.readFileSync(relative, 'utf8'))?.[0];
+    if (!block) continue;
+    assert.match(block, /\.chuck\/AGENTS\.md/);
+    assert.ok(block.split(/\s+/).length <= 150, 'ponteiro demasiado longo');
   }
 });
 

@@ -10,6 +10,8 @@ import { claudePermissions, doctor as agents, mergeList, writeSettings } from '.
 export const GATE = '[ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; ';
 const MARKER = '<!-- chuck:cloud -->';
 const END = '<!-- /chuck:cloud -->';
+const ROOT_CLAUDE = 'CLAUDE.md';
+const NESTED_CLAUDE = '.claude/CLAUDE.md';
 const remote = () => process.env.CLAUDE_CODE_REMOTE === 'true';
 const TOOLKIT = '"$CLAUDE_PROJECT_DIR/.chuck/tools/chuck-toolkit.mjs"';
 
@@ -81,7 +83,28 @@ export function mergeSettings(base, over) {
 /** O que um settings.json versionado traz além da projeção: isso valeria também no VS Code. */
 const sharedConfig = settings => Object.keys(split(settings).own).filter(key => key !== '$schema');
 
-export function claudeMd(current, importAgents, runtimeDir = '.chuck') {
+/** O que o ficheiro tem além do bloco do Chuck: é do projeto. */
+function outsideBlock(text) {
+  const start = text.indexOf(MARKER);
+  const end = text.indexOf(END);
+  if (start < 0 || end < start) return text.trim();
+  return [text.slice(0, start), text.slice(end + END.length)].map(part => part.trim()).filter(Boolean).join('\n\n');
+}
+
+/** Só um par ordenado, ou nenhum marcador, deixa saber o que é do Chuck e o que é do projeto. */
+function broken(text) {
+  const starts = text.split(MARKER).length - 1;
+  const ends = text.split(END).length - 1;
+  return starts !== ends || starts > 1 || text.indexOf(END) < text.indexOf(MARKER);
+}
+
+/** `.claude/CLAUDE.md` deixa a raiz limpa; um `CLAUDE.md` com texto do projeto fica onde está. */
+const claudeFile = project => (outsideBlock(readText(path.join(project, ROOT_CLAUDE))) ? ROOT_CLAUDE : NESTED_CLAUDE);
+
+/** O import resolve-se a partir da pasta do próprio ficheiro. */
+const agentsImport = (project, file) => (tracked(project, 'AGENTS.md') ? (file === NESTED_CLAUDE ? '@../AGENTS.md' : '@AGENTS.md') : null);
+
+export function claudeMd(current, importLine, runtimeDir = '.chuck') {
   const start = current.indexOf(MARKER);
   const end = current.indexOf(END);
   const before = start < 0 ? current : current.slice(0, start);
@@ -99,7 +122,7 @@ export function claudeMd(current, importAgents, runtimeDir = '.chuck') {
     '- O trabalho é desenvolvimento isolado: não contactes produção. Sem o revisor independente que o perfil exige, o pedido fica pendente.',
     `- Antes de terminar, grava \`node ${runtimeDir}/tools/chuck-toolkit.mjs collab checkpoint export --project . --id <id> --next "..."\`, faz commit e pede a aprovação de \`git push -u origin claude/<nome>\`.`
   ];
-  if (importAgents && !`${before}${after}`.includes('@AGENTS.md')) block.push('', '@AGENTS.md');
+  if (importLine && !`${before}${after}`.includes(importLine)) block.push('', importLine);
   block.push(END);
   const head = before.trimEnd();
   const tail = after.trim();
@@ -113,34 +136,41 @@ export function skillPointer(canonical, runtimeDir = '.chuck') {
   return `---\n${frontmatter.replace(/\r\n/g, '\n')}\n---\n\n${MARKER}\nLê \`${runtimeDir}/adapters/claude/user-skills/chuck/SKILL.md\` na raiz do projeto e aplica as suas instruções a esta tarefa.\n\nTarefa: $ARGUMENTS\n`;
 }
 
-const ALLOWLIST = ['/.claude/*', '!/.claude/settings.json', '!/.claude/skills/', '/.claude/skills/*', '!/.claude/skills/chuck/',
-  '/.claude/skills/chuck/*', '!/.claude/skills/chuck/SKILL.md'];
+const allowlist = nested => ['/.claude/*', '!/.claude/settings.json', ...(nested ? [`!/${NESTED_CLAUDE}`] : []), '!/.claude/skills/',
+  '/.claude/skills/*', '!/.claude/skills/chuck/', '/.claude/skills/chuck/*', '!/.claude/skills/chuck/SKILL.md'];
 
 /** Troca a exclusão da pasta inteira pela lista exata do que se publica. */
-export function allowIgnore(current) {
+export function allowIgnore(current, nested = true) {
+  const wanted = allowlist(nested);
+  const known = new Set(allowlist(true));
   const eol = current.includes('\r\n') ? '\r\n' : '\n';
   const drop = new Set(['/.claude/', '.claude/', '/.claude', '.claude', '/.claude/settings.json', '.claude/settings.json']);
   const lines = current.split(/\r?\n/);
-  if (ALLOWLIST.every(rule => lines.includes(rule)) && !lines.some(line => drop.has(line.trim()))) return current;
-  const at = lines.findIndex(line => drop.has(line.trim()) || ALLOWLIST.includes(line));
-  const kept = lines.filter(line => !drop.has(line.trim()) && !ALLOWLIST.includes(line));
+  const settled = wanted.every(rule => lines.includes(rule)) && !lines.some(line => known.has(line) && !wanted.includes(line));
+  if (settled && !lines.some(line => drop.has(line.trim()))) return current;
+  const at = lines.findIndex(line => drop.has(line.trim()) || known.has(line));
+  const kept = lines.filter(line => !drop.has(line.trim()) && !known.has(line));
   const position = at < 0 ? kept.length - (kept.at(-1) === '' ? 1 : 0) : Math.min(at, kept.length);
-  kept.splice(position, 0, ...ALLOWLIST);
+  kept.splice(position, 0, ...wanted);
   return `${kept.join(eol).replace(/(?:\r?\n)*$/, '')}${eol}`;
 }
 
-const PUBLISHED = ['CLAUDE.md', '.claude/settings.json', '.claude/skills/chuck/SKILL.md'];
+const published = claude => [claude, '.claude/settings.json', '.claude/skills/chuck/SKILL.md'];
 const PRIVATE = ['.claude/settings.local.json', '.claude/settings.json.chuck-backup-1', '.claude/settings.local.json.chuck-backup-1',
   '.claude/scheduled_tasks.lock', '.claude/skills/pessoal/SKILL.md', '.claude/skills/chuck/notas.md'];
 
 /** Os ficheiros da Cloud não entram em arquivos de publicação (`git archive`): um destino instalado, como um
  * executor sem Git com o seu próprio `.claude/settings.json`, ficaria com o da Cloud por cima. */
-export function exportIgnore(current, files) {
+export function exportIgnore(current, files, removed = []) {
   const eol = current.includes('\r\n') ? '\r\n' : '\n';
-  const lines = current.split(/\r?\n/);
-  const missing = files.map(file => `/${file} export-ignore`).filter(rule => !lines.includes(rule));
-  if (!missing.length) return current;
-  return `${current && !current.endsWith('\n') ? `${current}${eol}` : current}${missing.join(eol)}${eol}`;
+  const rule = file => `/${file} export-ignore`;
+  // Cada linha fica com o seu fim: num ficheiro misto, as outras não mudam.
+  const gone = removed.map(rule);
+  const kept = current.split(/(?<=\n)/).filter(line => !gone.includes(line.replace(/\r?\n$/, ''))).join('');
+  const lines = kept.split(/\r?\n/);
+  const missing = files.map(rule).filter(line => !lines.includes(line));
+  if (!missing.length) return kept;
+  return `${kept && !kept.endsWith('\n') ? `${kept}${eol}` : kept}${missing.join(eol)}${eol}`;
 }
 
 /** Estado dos ficheiros versionados face ao runtime. */
@@ -153,8 +183,15 @@ export function entrypoints(project, runtimeDir = '.chuck') {
     return tracked(project, relative) ? 'ok' : 'untracked';
   };
   const skill = skillPointer(fs.readFileSync(path.join(project, runtimeDir, 'adapters', 'claude', 'user-skills', 'chuck', 'SKILL.md'), 'utf8'), runtimeDir);
+  const claude = claudeFile(project);
+  const other = readText(path.join(project, claude === ROOT_CLAUDE ? NESTED_CLAUDE : ROOT_CLAUDE));
   return {
-    claudeMd: state('CLAUDE.md', text => text.includes(MARKER) && text.includes(`${runtimeDir}/AGENTS.md`)),
+    // `ok` só quando a ativação não teria nada a mudar: um único bloco, inteiro e atual.
+    claudeMd: state(claude, raw => {
+      const text = raw.replace(/\r\n/g, '\n');
+      return !other.includes(MARKER) && !broken(other) && !broken(text) && text.includes(MARKER) &&
+        claudeMd(text, agentsImport(project, claude), runtimeDir) === text;
+    }),
     settings: state('.claude/settings.json', text => {
       try {
         const current = JSON.parse(text);
@@ -173,8 +210,19 @@ export function enable(project, runtimeDir = '.chuck', apply = false) {
   if (git(project, 'rev-parse', '--is-inside-work-tree').status !== 0) throw new Error('A ativação Cloud precisa de um repositório Git.');
   if (!tracked(project, `${runtimeDir}/AGENTS.md`)) throw new Error(`${runtimeDir}/AGENTS.md tem de estar versionado: a Cloud só vê o que está no clone.`);
   const at = relative => path.join(project, relative);
-  for (const relative of ['.claude', '.claude/skills', '.claude/skills/chuck', '.claude/settings.local.json', '.gitignore', '.gitattributes', ...PUBLISHED]) {
+  for (const relative of ['.claude', '.claude/skills', '.claude/skills/chuck', '.claude/settings.local.json', '.gitignore', '.gitattributes',
+    ROOT_CLAUDE, ...published(NESTED_CLAUDE)]) {
     if (fs.lstatSync(at(relative), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${relative} está ligado externamente; ativação recusada.`);
+  }
+  for (const relative of [ROOT_CLAUDE, NESTED_CLAUDE]) {
+    if (broken(readText(at(relative)))) throw new Error(`${relative} tem os marcadores do bloco Chuck incompletos; corrige antes de ativar.`);
+  }
+  const claude = claudeFile(project);
+  const nested = claude === NESTED_CLAUDE;
+  // Fora do Git e com texto próprio é privado: publicá-lo ou reescrevê-lo não é decisão da ativação.
+  const hidden = readText(at(NESTED_CLAUDE));
+  if (!tracked(project, NESTED_CLAUDE) && outsideBlock(hidden) && (nested || hidden.includes(MARKER))) {
+    throw new Error(`Já existe um ${NESTED_CLAUDE} próprio e fora do Git; revê antes de ativar.`);
   }
   const wanted = projection(canonicalSettings(project, runtimeDir));
   const actions = [];
@@ -183,6 +231,11 @@ export function enable(project, runtimeDir = '.chuck', apply = false) {
     if (readText(at(relative)).replace(/\r\n/g, '\n') === content.replace(/\r\n/g, '\n')) return;
     writes.set(relative, content);
     actions.push(`${exists(at(relative)) ? 'atualizar' : 'criar'} ${relative}${reason ? ` (${reason})` : ''}`);
+  };
+
+  const remove = relative => {
+    writes.set(relative, null);
+    actions.push(`remover ${relative}`);
   };
 
   if (tracked(project, '.claude/settings.local.json')) throw new Error('.claude/settings.local.json está versionado; retira-o do Git antes de ativar.');
@@ -199,14 +252,23 @@ export function enable(project, runtimeDir = '.chuck', apply = false) {
   }
   plan('.claude/settings.json', jsonText(wanted), 'hooks só na Cloud');
 
-  plan('CLAUDE.md', claudeMd(readText(at('CLAUDE.md')), tracked(project, 'AGENTS.md'), runtimeDir));
+  plan(claude, claudeMd(readText(at(claude)), agentsImport(project, claude), runtimeDir));
+  // Um bloco no outro local seria lido a dobrar: sai, e o ficheiro também se não tiver mais nada.
+  const other = nested ? ROOT_CLAUDE : NESTED_CLAUDE;
+  const left = readText(at(other));
+  if (left.includes(MARKER)) {
+    const rest = outsideBlock(left);
+    if (rest) plan(other, `${rest}\n`, 'retira o bloco repetido');
+    else remove(other);
+  }
   const skillFile = '.claude/skills/chuck/SKILL.md';
   if (exists(at(skillFile)) && !readText(at(skillFile)).includes(MARKER)) throw new Error(`Já existe uma skill própria em ${skillFile}; revê antes de ativar.`);
   plan(skillFile, skillPointer(fs.readFileSync(at(`${runtimeDir}/adapters/claude/user-skills/chuck/SKILL.md`), 'utf8'), runtimeDir));
-  plan('.gitignore', allowIgnore(readText(at('.gitignore'))), 'lista exata de ficheiros publicados');
+  plan('.gitignore', allowIgnore(readText(at('.gitignore')), nested), 'lista exata de ficheiros publicados');
   // Só o que a ativação cria: o que o projeto já versionava continua a seguir nos seus arquivos.
-  const created = PUBLISHED.filter(relative => !tracked(project, relative));
-  plan('.gitattributes', exportIgnore(readText(at('.gitattributes')), created), 'fora dos arquivos de publicação');
+  const created = published(claude).filter(relative => !tracked(project, relative));
+  const removed = [...writes].filter(([, content]) => content === null).map(([relative]) => relative);
+  plan('.gitattributes', exportIgnore(readText(at('.gitattributes')), created, removed), 'fora dos arquivos de publicação');
 
   if (!apply) return { applied: false, actions };
 
@@ -227,14 +289,18 @@ export function enable(project, runtimeDir = '.chuck', apply = false) {
   };
   try {
     if (writes.has('.gitignore')) fs.writeFileSync(at('.gitignore'), writes.get('.gitignore'));
-    const hidden = PUBLISHED.filter(relative => ignored(project, relative));
-    const leaked = [...PRIVATE, ...copies.values()].filter(relative => !ignored(project, relative));
+    const hidden = published(claude).filter(relative => ignored(project, relative));
+    const leaked = [...PRIVATE, ...(nested ? [] : [NESTED_CLAUDE]), ...copies.values()].filter(relative => !ignored(project, relative));
     if (hidden.length || leaked.length) {
       throw new Error(`As regras do .gitignore não ficam certas (ignorados: ${hidden.join(', ') || 'nenhum'}; expostos: ${leaked.join(', ') || 'nenhum'}). Nada foi alterado.`);
     }
     for (const [relative, content] of writes) {
       if (relative === '.gitignore') continue;
       const file = at(relative);
+      if (content === null) {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (copies.has(relative)) {
         fs.copyFileSync(file, at(copies.get(relative)), fs.constants.COPYFILE_EXCL);

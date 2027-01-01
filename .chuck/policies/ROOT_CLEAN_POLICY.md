@@ -16,7 +16,7 @@ produto. A fonte Chuck versionada vive integralmente em `.chuck/`.
 - `CLAUDE.md` ou `GEMINI.md` na raiz
 - `.codex/`, `.cursor/` ou `.gemini/` no projeto
 
-O ponteiro `AGENTS.md` e a configuração `.claude/settings.json` são gerados pelo Chuck para o arranque direto, a partir do contrato e adaptador canónicos. Preserva as personalizações e mantém configurações privadas fora da distribuição.
+O ponteiro `AGENTS.md` e a pasta `.claude/` são gerados pelo Chuck para o arranque direto, a partir do contrato e adaptador canónicos: o Codex e o Claude Code só os procuram nesses caminhos. A ativação Cloud grava as instruções em `.claude/CLAUDE.md`; só acrescenta o bloco a um `CLAUDE.md` da raiz que já tenha texto do projeto. Preserva as personalizações e mantém configurações privadas fora da distribuição.
 
 Configurações nativas preexistentes de uma ferramenta não são apagadas
 automaticamente: são preservadas e comunicadas durante a migração.
