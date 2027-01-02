@@ -1,10 +1,10 @@
 {
   "name": "Chuck Agent Runtime",
-  "version": "2.7.0",
+  "version": "2.9.0",
   "entrypoint": ".chuck/AGENTS.md",
   "prompt": "Chuck, [tarefa]",
   "counts": {
-    "skills": 61,
+    "skills": 62,
     "roles": 11,
     "policies": 22,
     "workflows": 12

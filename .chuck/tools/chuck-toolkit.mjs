@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chuck runtime 2.7.0
+ * Chuck runtime 2.9.0
  *
  * Gere a biblioteca universal `.chuck/`, instala adaptadores pessoais opcionais
  * e aplica/migra projetos com simulação, backup, auditoria e preservação de estado.

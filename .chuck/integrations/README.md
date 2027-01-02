@@ -11,7 +11,7 @@ risco, versão/referência testada, data de verificação e política de atualiz
 - `knowledge`: Graphify e Obsidian quando aplicáveis.
 - `observability`: CodeBurn.
 - `docs`: Context7 para documentação atual.
-- `security`: Gitleaks + Trivy; `security-deep` acrescenta Semgrep.
+- `security`: Gitleaks + Trivy; `security-deep` acrescenta Semgrep e SkillSpector.
 - `mcp-optional`: GitHub, Docker MCP Toolkit e Sentry, apenas por necessidade.
 - `experimental`: Headroom proxy, OmniRoute e claude-mem.
 - `research`: Agent Reach, apenas para fontes que não estejam cobertas pelas ferramentas existentes.

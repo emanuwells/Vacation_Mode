@@ -1,6 +1,6 @@
 # Inventário de skills
 
-As 61 skills vivem exclusivamente em `.chuck/skills/` e nunca devem ser todas
+As 62 skills vivem exclusivamente em `.chuck/skills/` e nunca devem ser todas
 carregadas por defeito.
 
 | Skill | Finalidade principal |
@@ -59,6 +59,7 @@ carregadas por defeito.
 | `secrets-layout-guardian` | Protege segredos, ficheiros `.env`, chaves, SSH e credenciais. Usar quando a tarefa toca autenticação, configuração sensível ou estrutura local. |
 | `security-quality-gate` | Executa verificações determinísticas de segurança proporcionais ao risco com Gitleaks, Trivy e opcionalmente Semgrep; usar em releases, auth, dependências, infra, secrets ou mudanças de risco, sem substituir revisão humana. |
 | `shadcn-ui` | Gere componentes e composição shadcn/ui quando existe components.json ou pedido explícito; usar comandos read-only primeiro e tratar monorepos explicitamente. |
+| `skill-inspector` | Analisa com o SkillSpector uma skill, plugin ou servidor MCP de terceiros antes de instalar, sem enviar o conteúdo a um modelo. |
 | `sql-server-production-safety` | Escreve e revê T-SQL para SQL Server com segurança, performance e impacto em produção. Usar em SELECTs complexos, DML, índices e troubleshooting SQL. |
 | `ssh-server-ops` | Executa operações SSH, Git e administração remota com segurança, confirmação e rollback. Usar em servidores reais; não ativar para desenvolvimento local. |
 | `stop-the-slop` | Remove automaticamente padrões previsíveis de escrita de IA em documentação e prosa, preservando rigor, factos e tom adequado. |

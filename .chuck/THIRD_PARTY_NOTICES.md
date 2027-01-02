@@ -28,6 +28,7 @@ redistribui os packs upstream completos. Licenças e autoria upstream permanecem
 | Anthropic Skills | `anthropics/skills` | main verificada 2026-07-27 | mista por skill | instalação pela marketplace oficial |
 | Anthropic code-review | `anthropics/claude-code` | versão incluída no Claude Code | consultar upstream | revisão multiagente opcional |
 | Obsidian Skills | `kepano/obsidian-skills` | main verificada 2026-07-27 | MIT | vaults Obsidian |
+| SkillSpector | `NVIDIA/SkillSpector` | 2.14.0 / `507556b` | Apache-2.0 | análise estática de skills externas |
 | CodeBurn | `getagentseal/codeburn` | >=0.9.8 verificada | MIT | observabilidade local |
 | OmniRoute | `diegosouzapw/OmniRoute` | 3.8.49 | MIT | gateway experimental |
 | claude-mem | `thedotmack/claude-mem` | 13.0.0 | Apache-2.0 | memória experimental |

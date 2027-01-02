@@ -46,6 +46,7 @@ Consulta apenas a linha aplicável. Por defeito: um workflow e até duas skills 
 | Eficiência/benchmarks de tokens | `.chuck/ops/EFFICIENCY_PROTOCOL.md` | `efficiency record|benchmark`, `context read` (opt-in); `codeburn-observability` se necessário |
 | Documentação atual de biblioteca/API | workflow da tarefa | `context7-current-docs` |
 | Gate de segurança | revisão/release | `security-quality-gate` |
+| Skill, plugin ou MCP de terceiros antes de instalar | `.chuck/workflows/00-intake.md` | `skill-inspector` |
 | Integrações externas | `.chuck/workflows/00-intake.md` | `external-integrations` |
 | Pesquisa online em canais extra | workflow da tarefa | `external-integrations` → Agent Reach opcional (`.chuck/integrations/recipes/agent-reach.md`), só se as fontes atuais não bastarem |
 | Diagnóstico de automações Claude | `.chuck/workflows/00-intake.md` | `external-integrations` → Claude Code Setup (`.chuck/integrations/recipes/claude-code-setup.md`), só em configuração/auditoria |

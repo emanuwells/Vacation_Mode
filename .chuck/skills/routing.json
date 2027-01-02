@@ -11,6 +11,7 @@
   {"id": "cleanup", "words": ["temporarios", "obsolet", "duplicad", "limpar", "limpeza"], "skills": ["repo-hygiene", "code-simplification"]},
   {"id": "onboarding", "words": ["desconhecido", "onboarding", "mapear", "arquitetura-do-repositorio"], "skills": ["repo-onboarding", "graphify"], "intents": ["consultation"]},
   {"id": "release", "words": ["release", "handoff", "publica", "entrega", "distribui-aos"], "skills": ["quality-gate-runner", "docs-maintainer"], "domains": ["release"], "intents": ["release", "deploy"]},
+  {"id": "external-skills", "words": ["skillspector", "skill-externa", "skills-externas", "skill-de-terceiro", "instalar-skill", "instalar-a-skill", "instala-a-skill", "adiciona-a-skill", "adicionar-a-skill", "plugin-de-terceiro", "plugins-de-terceiro", "plugin-externo", "mcp-de-terceiro", "mcp-externo"], "skills": ["skill-inspector"], "domains": ["security"], "intents": ["security"]},
   {"id": "security", "words": ["seguranca", "vulnerab", "cve", "gitleaks", "trivy", "semgrep"], "skills": ["security-quality-gate", "secrets-layout-guardian"], "domains": ["security"], "intents": ["security"]},
   {"id": "secrets", "words": ["segredo", "credencia", "token", "password", "chave", ".env", "autentica"], "skills": ["secrets-layout-guardian", "security-quality-gate"]},
   {"id": "api", "words": ["api", "endpoint", "rota", "payload", "openapi", "swagger", "contrato-http"], "skills": ["api-contract-guardian", "backend-architecture"], "domains": ["api"]},

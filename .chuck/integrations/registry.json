@@ -51,7 +51,8 @@
     "security-deep": [
       "gitleaks",
       "trivy",
-      "semgrep-ce"
+      "semgrep-ce",
+      "skillspector"
     ],
     "mcp-optional": [
       "github-mcp",
@@ -633,6 +634,30 @@
         "node .chuck/tools/security-gate.mjs --project . --mode deep"
       ],
       "notes": "SAST on-demand. `semgrep scan --config auto --error` pode necessitar rede para regras; não corre no fecho normal."
+    },
+    {
+      "id": "skillspector",
+      "kind": "external-cli",
+      "source": "https://github.com/NVIDIA/SkillSpector",
+      "license": "Apache-2.0",
+      "risk": "medium",
+      "activation": "before-installing-external-skills",
+      "scope": "user",
+      "testedVersion": "2.14.0",
+      "testedRef": "v2.14.0@507556b02a3025923859f9e6bc3b539d46ef8c4e",
+      "verifiedAt": "2027-01-02",
+      "updatePolicy": "manual-reviewed-pin",
+      "autoInstall": false,
+      "prerequisites": [
+        "Python 3.12 ou 3.13 num ambiente virtual próprio"
+      ],
+      "install": [
+        "python -m pip install skillspector==2.14.0"
+      ],
+      "verify": [
+        "skillspector --version"
+      ],
+      "notes": "Análise estática de skills externas, sempre com --no-llm. Os nomes das dependências vão ao OSV.dev. Consultar .chuck/integrations/recipes/skillspector.md."
     },
     {
       "id": "github-mcp",
